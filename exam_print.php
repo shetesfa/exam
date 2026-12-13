@@ -646,17 +646,49 @@ $page_title = "የፈተና ወረቀት - " . $class_name . " " . $subject_name
                             <?php endforeach; ?>
                         </div>
                     <?php elseif ($q_type === 'matching' && !empty($opts)): ?>
+                        <?php
+                            // Right column ("ለ" ረድፍ) must be shuffled and lettered,
+                            // otherwise each answer sits beside its own question.
+                            // Deterministic shuffle (seeded by exam + question) so the
+                            // student paper and the answer key always match on reprint.
+                            $match_letters = ['ሀ', 'ለ', 'ሐ', 'መ', 'ሠ', 'ረ', 'ሰ', 'ሸ', 'ቀ', 'በ', 'ተ', 'ቸ', 'ኀ', 'ነ', 'ኘ', 'አ', 'ከ', 'ኸ', 'ወ', 'ዐ', 'ዘ', 'ዠ', 'የ', 'ደ', 'ጀ', 'ገ', 'ጠ', 'ጨ', 'ጰ', 'ጸ', 'ፀ', 'ፈ', 'ፐ'];
+                            $match_pairs = array_values($opts);
+                            $right_items = [];
+                            foreach ($match_pairs as $pair_idx => $pair) {
+                                $right_items[] = ['idx' => $pair_idx, 'right' => (string)($pair['right'] ?? '')];
+                            }
+                            mt_srand(crc32($exam_id . '-' . intval($q['id'] ?? $q_counter)));
+                            for ($i = count($right_items) - 1; $i > 0; $i--) {
+                                $j = mt_rand(0, $i);
+                                $tmp = $right_items[$i];
+                                $right_items[$i] = $right_items[$j];
+                                $right_items[$j] = $tmp;
+                            }
+                            // Never leave every answer beside its own question
+                            $is_identity = true;
+                            foreach ($right_items as $pos => $item) {
+                                if ($item['idx'] !== $pos) { $is_identity = false; break; }
+                            }
+                            if ($is_identity && count($right_items) > 1) {
+                                $right_items[] = array_shift($right_items);
+                            }
+                            // Correct letter for each left item (for the answer key)
+                            $correct_letter = [];
+                            foreach ($right_items as $pos => $item) {
+                                $correct_letter[$item['idx']] = $match_letters[$pos] ?? (string)($pos + 1);
+                            }
+                        ?>
                         <table class="matching-table">
-                            <?php foreach ($opts as $pair): ?>
+                            <?php foreach ($match_pairs as $pair_idx => $pair): ?>
                                 <tr>
                                     <td class="matching-left">
-                                        <?php echo htmlspecialchars((string)($pair['num'] ?? '')); ?>. <?php echo htmlspecialchars((string)($pair['left'] ?? '')); ?>
+                                        <?php echo ($pair_idx + 1); ?>. <?php echo htmlspecialchars((string)($pair['left'] ?? '')); ?>
                                     </td>
                                     <td class="matching-mid">
-                                        ( <?php echo ($show_key ? '<strong>' . htmlspecialchars((string)($pair['right'] ?? '')) . '</strong>' : '______'); ?> )
+                                        ( <?php echo ($show_key ? '<strong>' . htmlspecialchars((string)($correct_letter[$pair_idx] ?? '')) . '</strong>' : '______'); ?> )
                                     </td>
                                     <td class="matching-right">
-                                        <?php echo htmlspecialchars((string)($pair['right'] ?? '')); ?>
+                                        <?php echo htmlspecialchars((string)($match_letters[$pair_idx] ?? ($pair_idx + 1))); ?>. <?php echo htmlspecialchars((string)($right_items[$pair_idx]['right'] ?? '')); ?>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
