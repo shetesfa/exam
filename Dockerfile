@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libwebp-dev \
     libfreetype6-dev \
     libzip-dev \
+    libcurl4-openssl-dev \
     zip \
     unzip \
     ca-certificates \
