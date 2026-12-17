@@ -54,5 +54,9 @@ RUN mkdir -p /var/www/html/uploads /var/www/html/backups /var/www/html/scratch \
 
 EXPOSE 80
 
-# Render injects $PORT; Apache must listen on it
-CMD ["sh", "-c", "sed -i \"s/^Listen 80/Listen ${PORT:-80}/\" /etc/apache2/ports.conf && sed -i \"s/<VirtualHost \*:80>/<VirtualHost *:${PORT:-80}>/\" /etc/apache2/sites-available/000-default.conf && exec apache2-foreground"]
+# Render injects $PORT; entrypoint rewrites Apache to listen on it.
+# Entrypoint (not CMD) so a Docker Command override cannot break startup.
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["apache2-foreground"]
