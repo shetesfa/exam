@@ -37,15 +37,15 @@ $teacher_phone = $teacher['phone'] ?: '---';
 $teacher_username = $teacher['username'];
 $teacher_photo = $teacher['photo'] ?: 'images/icon.png';
 
-// Ensure upload directories exist
-if (!is_dir('uploads/teachers')) {
-    @mkdir('uploads/teachers', 0777, true);
-}
-if (!is_dir('uploads/documents')) {
-    @mkdir('uploads/documents', 0777, true);
-}
-if (!is_dir('uploads/profile_requests')) {
-    @mkdir('uploads/profile_requests', 0777, true);
+// Ensure upload directories exist (0755; script execution blocked in each)
+$upload_htaccess = "php_flag engine off\nAddHandler cgi-script .php .php3 .php4 .php5 .php7 .phtml .pl .py .cgi .asp .aspx .jsp\nOptions -ExecCGI -Indexes\n";
+foreach (['uploads/teachers', 'uploads/documents', 'uploads/profile_requests'] as $up_dir) {
+    if (!is_dir($up_dir)) {
+        @mkdir($up_dir, 0755, true);
+    }
+    if (is_dir($up_dir) && !file_exists($up_dir . '/.htaccess')) {
+        @file_put_contents($up_dir . '/.htaccess', $upload_htaccess);
+    }
 }
 
 // Helper for localized upload error message
@@ -300,10 +300,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['admin_direct_update']
                 }
             }
 
-            // Check if new password is provided
+            // Check if new password is provided (admin-set: teacher must change it on next login)
             if ($adm_password !== '') {
-                $hashed_pwd = password_hash($adm_password, PASSWORD_DEFAULT);
-                dbExecute($conn, "UPDATE users SET password = ? WHERE id = ?", "si", [$hashed_pwd, $teacher_id]);
+                if (strlen($adm_password) < 6) {
+                    $error = "የይለፍ ቃል ቢያንስ 6 ዲጂት መሆን አለበት!";
+                } else {
+                    $hashed_pwd = password_hash($adm_password, PASSWORD_DEFAULT);
+                    dbExecute($conn, "UPDATE users SET password = ?, first_login = 1 WHERE id = ?", "si", [$hashed_pwd, $teacher_id]);
+                }
             }
 
             if (empty($error)) {
@@ -1000,6 +1004,11 @@ $nav_active = $is_admin ? 'manage_teachers' : 'teacher_profile';
                         <button type="button" class="avatar-edit-btn" onclick="document.getElementById('avatarFileInput').click();" title="የመገለጫ ፎቶ ቀይር (Change Photo)">
                             📷
                         </button>
+                        <div id="avatarConfirmBar" style="display:none; margin-top:8px; background:#fff; border:1px solid #ddd; border-radius:8px; padding:8px;">
+                            <div style="font-size:12px; margin-bottom:6px;">የተመረጠውን ፎቶ እንደ መገለጫ ፎቶ ማስቀመጥ ይፈልጋሉ?</div>
+                            <button type="button" class="btn-action" style="background:#10B981; color:#fff; border:none; padding:6px 12px;" onclick="document.getElementById('avatarUploadForm').submit();">አስቀምጥ</button>
+                            <button type="button" class="btn-action" style="background:#EF4444; color:#fff; border:none; padding:6px 12px;" onclick="cancelAvatarChange();">ይቅር</button>
+                        </div>
                     <?php endif; ?>
                 </div>
                 <div class="teacher-meta">
@@ -1105,10 +1114,10 @@ $nav_active = $is_admin ? 'manage_teachers' : 'teacher_profile';
                     </div>
 
                     <div style="display: flex; gap: 12px; flex-wrap: wrap; border-top: 1px dashed rgba(217, 119, 6, 0.4); padding-top: 14px;">
-                        <form method="POST" style="display: inline;">
+                        <form method="POST" style="display: inline;" onsubmit="return twoTapConfirm(this)" data-arm-text="ጥያቄው ይጽደቅ? እንደገና ይጫኑ">
                             <?php echo csrfField(); ?>
                             <input type="hidden" name="request_id" value="<?php echo $pending_request['id']; ?>">
-                            <button type="submit" name="approve_profile_request" class="btn-action" style="background: #10B981; color: white; border: none;" onclick="return confirm('ይህን የመረጃ ለውጥ ጥያቄ ማጽደቅ ይፈልጋሉ?')">
+                            <button type="submit" name="approve_profile_request" class="btn-action" style="background: #10B981; color: white; border: none;">
                                 ✅ ጥያቄውን አጽድቅ (Approve)
                             </button>
                         </form>
@@ -1350,7 +1359,7 @@ $nav_active = $is_admin ? 'manage_teachers' : 'teacher_profile';
                             <a href="<?php echo htmlspecialchars($doc['file_path']); ?>" target="_blank" class="btn-action btn-gold" style="padding: 5px 12px; font-size: 12px;">
                                 👁️ እይ
                             </a>
-                            <form method="POST" onsubmit="return confirm('ሰነዱን መሰረዝ እርግጠኛ ነዎት?')" style="display: inline;">
+                            <form method="POST" onsubmit="return twoTapConfirm(this)" data-arm-text="ሰነዱ ይሰረዝ? እንደገና ይጫኑ" style="display: inline;">
                                 <?php echo csrfField(); ?>
                                 <input type="hidden" name="doc_id" value="<?php echo $doc['id']; ?>">
                                 <button type="submit" name="delete_doc" style="background: none; border: none; cursor: pointer; padding: 6px; font-size: 16px;" title="ሰርዝ">
@@ -1400,21 +1409,52 @@ $nav_active = $is_admin ? 'manage_teachers' : 'teacher_profile';
             return;
         }
 
-        // Preview immediate change
+        // Preview immediate change, then ask in-page (no native confirm)
+        var img = document.getElementById('currentAvatarImg');
+        if (img && !img.dataset.origSrc) img.dataset.origSrc = img.src;
         var reader = new FileReader();
         reader.onload = function(e) {
-            var img = document.getElementById('currentAvatarImg');
             if (img) img.src = e.target.result;
         };
         reader.readAsDataURL(file);
-
-        if (confirm('የተመረጠውን ፎቶ እንደ መገለጫ ፎቶ አሁን ማስቀመጥ ይፈልጋሉ?')) {
-            document.getElementById('avatarUploadForm').submit();
-        } else {
-            input.value = '';
-        }
+        document.getElementById('avatarConfirmBar').style.display = 'block';
+    }
+    function cancelAvatarChange() {
+        var input = document.getElementById('avatarFileInput');
+        if (input) input.value = '';
+        var img = document.getElementById('currentAvatarImg');
+        if (img && img.dataset.origSrc) img.src = img.dataset.origSrc;
+        document.getElementById('avatarConfirmBar').style.display = 'none';
     }
     </script>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>

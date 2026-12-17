@@ -5,6 +5,7 @@ if (!isLoggedIn() && !isStudent()) {
     header("Location: index.php");
     exit();
 }
+if (isLoggedIn()) enforceFirstLoginChange();
 
 // Notifications are keyed to a staff user_id today (targeting resolves via
 // teacher_class / attendance_assignments). Students don't have a `users`
@@ -17,11 +18,11 @@ $active_id = $is_student ? $student_id : $user_id;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (verifyCsrfToken($_POST['csrf_token'] ?? '')) {
         if (isset($_POST['mark_read'])) {
-            markNotificationRead($conn, intval($_POST['notification_id'] ?? 0), $active_id);
+            markNotificationRead($conn, intval($_POST['notification_id'] ?? 0), $active_id, $is_student);
         } elseif (isset($_POST['mark_all_read'])) {
-            $unread = getNotificationsForUser($conn, $active_id, true, 200);
+            $unread = getNotificationsForUser($conn, $active_id, true, 200, $is_student);
             foreach ($unread as $n) {
-                markNotificationRead($conn, $n['id'], $active_id);
+                markNotificationRead($conn, $n['id'], $active_id, $is_student);
             }
         }
     }
@@ -29,7 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     exit();
 }
 
-$notifications = getNotificationsForUser($conn, $active_id, false, 50);
+$notifications = getNotificationsForUser($conn, $active_id, false, 50, $is_student);
 
 $unread_count = 0;
 foreach ($notifications as $n) if (!$n['is_read']) $unread_count++;

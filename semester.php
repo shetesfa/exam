@@ -632,7 +632,7 @@ $nav_active = 'semester';
 
                 <div class="sem-actions">
                     <?php if($s1_active): ?>
-                        <form method="POST" style="flex:1;" onsubmit="return confirm('1ኛ ሴሚስተርን መዝጋት እርግጠኛ ነዎት? መምህራን ውጤት ማስተካከል አይችሉም!')">
+                        <form method="POST" style="flex:1;" onsubmit="return twoTapConfirm(this)" data-arm-text="1ኛ ሴሚስተር ይዘጋ? እንደገና ይጫኑ">
                             <?php echo csrfField(); ?>
                             <input type="hidden" name="semester_id" value="<?php echo $sem1['id']; ?>">
                             <button type="submit" name="close_semester" class="btn-close-sem">
@@ -640,7 +640,7 @@ $nav_active = 'semester';
                             </button>
                         </form>
                     <?php else: ?>
-                        <form method="POST" style="flex:1;" onsubmit="return confirm('1ኛ ሴሚስተርን መክፈት እርግጠኛ ነዎት? ሌላ ንቁ ሴሚስተር ካለ ይዘጋል!')">
+                        <form method="POST" style="flex:1;" onsubmit="return twoTapConfirm(this)" data-arm-text="1ኛ ሴሚስተር ይከፈት? እንደገና ይጫኑ">
                             <?php echo csrfField(); ?>
                             <input type="hidden" name="semester_number" value="1">
                             <button type="submit" name="open_semester" class="btn-open-sem">
@@ -650,7 +650,7 @@ $nav_active = 'semester';
                     <?php endif; ?>
 
                     <?php if($sem1): ?>
-                        <form method="POST" style="flex:0;" onsubmit="return confirm('<?php echo !empty($sem1['results_published']) ? 'ውጤት መደበቅ እርግጠኛ ነዎት?' : 'ውጤት ይፋ ማድረግ እርግጠኛ ነዎት? ተማሪዎች ውጤታቸውን ማየት ይችላሉ!'; ?>')">
+                        <form method="POST" style="flex:0;" onsubmit="return twoTapConfirm(this)" data-arm-text="<?php echo !empty($sem1['results_published']) ? 'ውጤቱ ይደበቅ? እንደገና ይጫኑ' : 'ውጤቱ ይፋ ይደረግ? እንደገና ይጫኑ'; ?>">
                             <?php echo csrfField(); ?>
                             <input type="hidden" name="semester_id" value="<?php echo $sem1['id']; ?>">
                             <button type="submit" name="toggle_results" class="btn-history-link" title="ውጤት ማሳየት ሁኔታ ቀይር" style="<?php echo !empty($sem1['results_published']) ? 'background:#e0f2fe; color:#0369a1; border-color:#bae6fd;' : 'background:#fef3c7; color:#92400e; border-color:#fde68a;'; ?>">
@@ -692,7 +692,7 @@ $nav_active = 'semester';
 
                 <div class="sem-actions">
                     <?php if($s2_active): ?>
-                        <form method="POST" style="flex:1;" onsubmit="return confirm('2ኛ ሴሚስተርን መዝጋት እርግጠኛ ነዎት? መምህራን ውጤት ማስተካከል አይችሉም!')">
+                        <form method="POST" style="flex:1;" onsubmit="return twoTapConfirm(this)" data-arm-text="2ኛ ሴሚስተር ይዘጋ? እንደገና ይጫኑ">
                             <?php echo csrfField(); ?>
                             <input type="hidden" name="semester_id" value="<?php echo $sem2['id']; ?>">
                             <button type="submit" name="close_semester" class="btn-close-sem">
@@ -700,7 +700,7 @@ $nav_active = 'semester';
                             </button>
                         </form>
                     <?php else: ?>
-                        <form method="POST" style="flex:1;" onsubmit="return confirm('2ኛ ሴሚስተርን መክፈት እርግጠኛ ነዎት? ሌላ ንቁ ሴሚስተር ካለ ይዘጋል!')">
+                        <form method="POST" style="flex:1;" onsubmit="return twoTapConfirm(this)" data-arm-text="2ኛ ሴሚስተር ይከፈት? እንደገና ይጫኑ">
                             <?php echo csrfField(); ?>
                             <input type="hidden" name="semester_number" value="2">
                             <button type="submit" name="open_semester" class="btn-open-sem">
@@ -710,7 +710,7 @@ $nav_active = 'semester';
                     <?php endif; ?>
 
                     <?php if($sem2): ?>
-                        <form method="POST" style="flex:0;" onsubmit="return confirm('<?php echo !empty($sem2['results_published']) ? 'ውጤት መደበቅ እርግጠኛ ነዎት?' : 'ውጤት ይፋ ማድረግ እርግጠኛ ነዎት? ተማሪዎች ውጤታቸውን ማየት ይችላሉ!'; ?>')">
+                        <form method="POST" style="flex:0;" onsubmit="return twoTapConfirm(this)" data-arm-text="<?php echo !empty($sem2['results_published']) ? 'ውጤቱ ይደበቅ? እንደገና ይጫኑ' : 'ውጤቱ ይፋ ይደረግ? እንደገና ይጫኑ'; ?>">
                             <?php echo csrfField(); ?>
                             <input type="hidden" name="semester_id" value="<?php echo $sem2['id']; ?>">
                             <button type="submit" name="toggle_results" class="btn-history-link" title="ውጤት ማሳየት ሁኔታ ቀይር" style="<?php echo !empty($sem2['results_published']) ? 'background:#e0f2fe; color:#0369a1; border-color:#bae6fd;' : 'background:#fef3c7; color:#92400e; border-color:#fde68a;'; ?>">
@@ -784,6 +784,37 @@ $nav_active = 'semester';
             </div>
         </div>
     </div>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+// Two-tap confirm: first tap arms the button with the question, second tap
+// (within 5 seconds) executes, then it auto-disarms. Replaces native
+// confirm() dialogs, which automated browsers auto-cancel.
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>

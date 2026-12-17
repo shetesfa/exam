@@ -5,10 +5,6 @@
  * Allows PWA to query for pending alerts without keeping any tabs open.
  */
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
-
 require_once __DIR__ . '/../db.php';
 
 header('Content-Type: application/json; charset=utf-8');
@@ -20,19 +16,14 @@ if (!isset($conn) || !$conn) {
     exit();
 }
 
-// 1. Authenticate via active session OR 60-day Remember-Me Cookie
-$userId = $_SESSION['user_id'] ?? null;
-if (!$userId && function_exists('checkRememberMeCookie')) {
-    $remembered = @checkRememberMeCookie($conn);
-    if ($remembered && !empty($remembered['user_id'])) {
-        $userId = (int)$remembered['user_id'];
-    }
-}
+// 1. Authenticate via active session (db.php already applied the remember-me cookie)
+$userId = !empty($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null;
 
 $sinceId = isset($_GET['since_id']) ? (int)$_GET['since_id'] : 0;
 
-// Also trigger lightweight automated alerts check in case cron is delayed
-if (function_exists('checkAutomatedSchoolAlerts')) {
+// Trigger lightweight automated alerts check only for authenticated staff,
+// so unauthenticated polling cannot cause state-changing side effects.
+if ($userId && function_exists('checkAutomatedSchoolAlerts')) {
     @checkAutomatedSchoolAlerts($conn);
 }
 
@@ -49,12 +40,12 @@ if ($userId) {
                 'id' => (int)$n['id'],
                 'title' => $n['title'],
                 'body' => $n['message'],
-                'url' => (!empty($n['related_page']) && strpos($n['related_page'], '/') === 0) 
-                            ? $n['related_page'] 
-                            : '/exam/notifications.php',
+                'url' => (!empty($n['related_page']) && strpos($n['related_page'], '/') === 0)
+                            ? $n['related_page']
+                            : BASE_URL . 'notifications.php',
                 'priority' => $n['priority'],
                 'created_at' => $n['created_at'],
-                'is_read' => !empty($n['read_at'])
+                'is_read' => !empty($n['is_read'])
             ];
         }
     }
@@ -76,9 +67,9 @@ if ($userId) {
             'id' => (int)$n['id'],
             'title' => $n['title'],
             'body' => $n['message'],
-            'url' => (!empty($n['related_page']) && strpos($n['related_page'], '/') === 0) 
-                        ? $n['related_page'] 
-                        : '/exam/notifications.php',
+            'url' => (!empty($n['related_page']) && strpos($n['related_page'], '/') === 0)
+                        ? $n['related_page']
+                        : BASE_URL . 'notifications.php',
             'priority' => $n['priority'],
             'created_at' => $n['created_at'],
             'is_read' => false

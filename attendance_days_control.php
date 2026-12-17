@@ -43,12 +43,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_day'])) {
         $eth_date = getEthiopianDateFromGregorian($date_gregorian);
         $userId = intval($_SESSION['user_id'] ?? 1);
         
+        ensureAttendanceDaysKey($conn);
+        mysqli_begin_transaction($conn);
         if ($class_id > 0) {
             // Per-class toggle: delete existing class entry
             dbExecute($conn, "DELETE FROM attendance_days WHERE date_gregorian = ? AND class_id = ?", "si", [$date_gregorian, $class_id]);
-            
-            // Check global entry
-            $check_global = dbFetchOne($conn, "SELECT is_school_day FROM attendance_days WHERE date_gregorian = ? AND class_id IS NULL", "s", [$date_gregorian]);
+
+            // Check global entry (class_id 0 = all classes; NULL = pre-migration rows)
+            $check_global = dbFetchOne($conn, "SELECT is_school_day FROM attendance_days WHERE date_gregorian = ? AND (class_id IS NULL OR class_id = 0)", "s", [$date_gregorian]);
             $global_open = true;
             if ($check_global) {
                 $global_open = (intval($check_global['is_school_day']) === 1);
@@ -58,8 +60,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_day'])) {
             if ($new_status !== ($global_open ? 1 : 0)) {
                 dbExecute(
                     $conn,
-                    "INSERT INTO attendance_days (date_gregorian, ethiopian_year, ethiopian_month, ethiopian_day, day_of_week, class_id, is_school_day, created_by) 
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO attendance_days (date_gregorian, ethiopian_year, ethiopian_month, ethiopian_day, day_of_week, class_id, is_school_day, created_by)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                     ON DUPLICATE KEY UPDATE is_school_day = VALUES(is_school_day), created_by = VALUES(created_by)",
                     "siiisiii",
                     [
                         $date_gregorian,
@@ -77,11 +80,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_day'])) {
             // All classes toggle: remove per-class overrides and global entry
             dbExecute($conn, "DELETE FROM attendance_days WHERE date_gregorian = ?", "s", [$date_gregorian]);
             
-            // Insert new global entry
+            // Insert new global entry (class_id 0 = all classes)
             dbExecute(
                 $conn,
-                "INSERT INTO attendance_days (date_gregorian, ethiopian_year, ethiopian_month, ethiopian_day, day_of_week, class_id, is_school_day, created_by) 
-                 VALUES (?, ?, ?, ?, ?, NULL, ?, ?)",
+                "INSERT INTO attendance_days (date_gregorian, ethiopian_year, ethiopian_month, ethiopian_day, day_of_week, class_id, is_school_day, created_by)
+                 VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
                 "siiisii",
                 [
                     $date_gregorian,
@@ -94,7 +97,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_day'])) {
                 ]
             );
         }
-        
+        mysqli_commit($conn);
+
         header("Location: attendance_days_control.php?m=$selected_eth_month&y=$selected_eth_year&c=$selected_class&msg=1");
         exit();
     }
@@ -134,7 +138,7 @@ if (!empty($all_days)) {
     // Global settings first
     $global_rows = dbFetchAll(
         $conn,
-        "SELECT date_gregorian, is_school_day FROM attendance_days WHERE date_gregorian BETWEEN ? AND ? AND class_id IS NULL",
+        "SELECT date_gregorian, is_school_day FROM attendance_days WHERE date_gregorian BETWEEN ? AND ? AND (class_id IS NULL OR class_id = 0)",
         "ss",
         [$first, $last]
     );
@@ -739,7 +743,7 @@ $nav_active = 'attendance_days_control';
                     <input type="hidden" name="class_id" value="<?php echo $selected_class; ?>">
                     <input type="hidden" name="current_status" value="<?php echo $is_open; ?>">
                     <button type="submit" name="toggle_day" class="<?php echo $card_class; ?>" style="width:100%;"
-                            onclick="return confirmToggle('<?php echo $day['greg_date']; ?>', <?php echo $is_open; ?>)">
+                            onclick="return confirmToggle(this, '<?php echo $day['greg_date']; ?>', <?php echo $is_open; ?>)">
                         <?php echo $badge; ?>
                         <div class="day-name"><?php echo $amharic_days[$day['day_name']] ?? $day['day_name']; ?></div>
                         <div class="day-num"><?php echo $day['eth_day']; ?></div>
@@ -788,20 +792,39 @@ $nav_active = 'attendance_days_control';
     </div>
 
     <script>
-        function confirmToggle(date, currentStatus) {
+        function confirmToggle(btn, date, currentStatus) {
             const action = currentStatus ? 'መዝጋት' : 'መክፈት';
-            const dateType = new Date(date) < new Date(new Date().toDateString()) ? 'ያለፈ ቀን' : 
-                            new Date(date) > new Date(new Date().toDateString()) ? 'የወደፊት ቀን' : 'ዛሬ';
-            
-            return confirm(
-                '⚠️ ማረጋገጫ\n\n' +
-                'ቀን: ' + date + '\n' +
-                'ሁኔታ: ' + dateType + '\n' +
-                'የሚወሰድ እርምጃ: ' + action + '\n\n' +
-                'እርግጠኛ ነዎት?'
-            );
+            return armThen(btn, '⚠️ ' + date + ' ' + action + '? እንደገና ይጫኑ');
         }
     </script>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>

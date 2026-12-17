@@ -220,8 +220,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['execute_promotion']))
                 // Mark academic year as promotion done
                 dbExecute($conn, "UPDATE academic_years SET promotion_done = 1 WHERE id = ?", "i", [intval($current_year['id'])]);
                 
-                // COMMIT TRANSACTION
-                mysqli_commit($conn);
+                // COMMIT TRANSACTION (TiDB optimistic transactions can
+                // fail at commit time on write conflicts — never report
+                // success without checking)
+                if (!mysqli_commit($conn)) {
+                    throw new Exception("Promotion commit failed: " . mysqli_error($conn));
+                }
                 
                 // Refresh page
                 header("Location: promotion.php?promoted=1");
@@ -229,7 +233,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['execute_promotion']))
                 
             } catch (Exception $e) {
                 mysqli_rollback($conn);
-                $error = "ደረጃ ማሳደግ አልተሳካም! " . $e->getMessage();
+                error_log('Promotion failed: ' . $e->getMessage());
+                $error = "ደረጃ ማሳደግ አልተሳካም! እባክዎ እንደገና ይሞክሩ።";
             }
         }
     }
@@ -999,7 +1004,7 @@ $nav_active = 'promotion';
             </div>
 
             <div class="promotion-box">
-                <form method="POST" onsubmit="return confirmPromotion()">
+                <form method="POST" onsubmit="return confirmPromotion(this)">
                     <?php echo csrfField(); ?>
                     <div class="promo-controls">
                         <div class="passmark-input-wrap">
@@ -1226,12 +1231,10 @@ $nav_active = 'promotion';
             if (noMarksEl) noMarksEl.textContent = noMarksCount;
         }
         
-        function confirmPromotion() {
+        function confirmPromotion(form) {
             const passMark = document.getElementById('pass_mark').value;
-            return confirm('⚠️ ጥብቅ ማስጠንቀቂያ!\n\n' +
-                'ይህ እርምጃ ሁሉንም ተማሪዎች በ ' + passMark + '% ማለፊያ ውጤት መሰረት ደረጃ ያሳድጋል!\n\n' +
-                'ይህ ከተፈጸመ በኋላ ወደ ኋላ መመለስ አይቻልም!\n\n' +
-                'እርግጠኛ ነዎት? ለመቀጠል እሺ (OK) ይበሉ።');
+            form.dataset.armText = '⚠️ ሁሉም ተማሪዎች በ ' + passMark + '% ደረጃ ያሳድጋሉ! ሊቀለበስ አይችልም! እንደገና ይጫኑ';
+            return twoTapConfirm(form);
         }
         
         document.addEventListener('DOMContentLoaded', function() {
@@ -1252,6 +1255,34 @@ $nav_active = 'promotion';
             }
         });
     </script>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>

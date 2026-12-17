@@ -33,7 +33,7 @@ if (!empty($body['is_student'])) {
     if ($studentId > 0) {
         $student = dbFetchOne(
             $conn,
-            "SELECT s.*, sl.pin AS hashed_pin, sl.locked_until FROM students s
+            "SELECT s.*, sl.pin AS hashed_pin, sl.locked_until, sl.login_attempts FROM students s
              LEFT JOIN student_logins sl ON s.id = sl.student_id
              WHERE s.id = ? AND s.student_portal_enabled = 1 AND (s.is_deleted = 0 OR s.is_deleted IS NULL) LIMIT 1",
             "i",
@@ -42,7 +42,7 @@ if (!empty($body['is_student'])) {
     } else {
         $student = dbFetchOne(
             $conn,
-            "SELECT s.*, sl.pin AS hashed_pin, sl.locked_until FROM students s
+            "SELECT s.*, sl.pin AS hashed_pin, sl.locked_until, sl.login_attempts FROM students s
              LEFT JOIN student_logins sl ON s.id = sl.student_id
              WHERE s.name = ? AND s.student_portal_enabled = 1 AND (s.is_deleted = 0 OR s.is_deleted IS NULL) LIMIT 1",
             "s",
@@ -50,20 +50,34 @@ if (!empty($body['is_student'])) {
         );
     }
 
-    if (!$student || empty($student['hashed_pin']) || !password_verify($pin, $student['hashed_pin'])) {
+    if (!$student || empty($student['hashed_pin'])) {
         json_error('የተሳሳተ የተማሪ ስም ወይም ፒን ቁጥር!', 401);
     }
 
+    // Lockout check BEFORE PIN verification (PINs are short; brute-force must be limited)
     if (!empty($student['locked_until']) && strtotime($student['locked_until']) > time()) {
         json_error('አካውንትዎ ለጊዜው ተቆልፏል! እባክዎ ጥቂት ቆይተው እንደገና ይሞክሩ።', 403);
     }
+
+    if (!password_verify($pin, $student['hashed_pin'])) {
+        $attempts = intval($student['login_attempts'] ?? 0) + 1;
+        if ($attempts >= 5) {
+            $lock_time = date('Y-m-d H:i:s', strtotime('+15 minutes'));
+            dbExecute($conn, "UPDATE student_logins SET login_attempts = ?, locked_until = ? WHERE student_id = ?", "isi", [$attempts, $lock_time, $student['id']]);
+            json_error('በጣም ብዙ ሙከራ! አካውንትዎ ለ15 ደቂቃ ተቆልፏል።', 403);
+        }
+        dbExecute($conn, "UPDATE student_logins SET login_attempts = ? WHERE student_id = ?", "ii", [$attempts, $student['id']]);
+        json_error('የተሳሳተ የተማሪ ስም ወይም ፒን ቁጥር!', 401);
+    }
+
+    dbExecute($conn, "UPDATE student_logins SET login_attempts = 0, locked_until = NULL WHERE student_id = ?", "i", [$student['id']]);
 
     // Save token
     dbExecute(
         $conn,
         "INSERT INTO auth_tokens (user_id, token, role, expires_at) VALUES (?, ?, 'student', ?)",
         "iss",
-        [$student['id'], $token, $expiresAt]
+        [$student['id'], hash('sha256', $token), $expiresAt]
     );
 
     json_out([
@@ -96,6 +110,10 @@ $user = dbFetchOne(
 
 if (!$user) {
     json_error('የተሳሳተ የተጠቃሚ ስም ወይም የይለፍ ቃል!', 401);
+}
+
+if (($user['status'] ?? 'active') !== 'active') {
+    json_error('አካውንትዎ አልነቃም! እባክዎ ትምህርት ክፍልን ያነጋግሩ።', 403);
 }
 
 // Check locked
@@ -136,12 +154,18 @@ dbExecute(
     [$user['id']]
 );
 
+// First-login accounts must change their one-time password on the website
+// before any API token is issued (the default must never be usable in-app).
+if (intval($user['first_login'] ?? 0) === 1) {
+    json_error('እባክዎ መጀመሪያ በድረ-ገጹ ገብተው የይለፍ ቃልዎን ይቀይሩ! ከዚያ በኋላ በመተግበሪያው መግባት ይችላሉ።', 403);
+}
+
 // Save token
 dbExecute(
     $conn,
     "INSERT INTO auth_tokens (user_id, token, role, expires_at) VALUES (?, ?, ?, ?)",
     "isss",
-    [$user['id'], $token, $user['role'], $expiresAt]
+    [$user['id'], hash('sha256', $token), $user['role'], $expiresAt]
 );
 
 // Build user response object

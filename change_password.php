@@ -20,11 +20,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $new_password = $_POST['new_password'] ?? '';
         $confirm_password = $_POST['confirm_password'] ?? '';
-        
-        if ($new_password !== $confirm_password) {
+        $current_password = $_POST['current_password'] ?? '';
+        $is_first_login = (intval($user['first_login'] ?? 0) === 1);
+
+        // Verify the current password unless this is the forced first-login change
+        $current_ok = true;
+        if (!$is_first_login) {
+            $pass_row = dbFetchOne($conn, "SELECT password FROM users WHERE id = ?", "i", [$user_id]);
+            $current_ok = $pass_row && password_verify($current_password, $pass_row['password']);
+        }
+
+        if (!$current_ok) {
+            $error = "የአሁኑ የይለፍ ቃል ትክክል አይደለም!";
+        } elseif ($new_password !== $confirm_password) {
             $error = "ያስገቧቸው የይለፍ ቃሎች አይመሳሰሉም!";
-        } elseif (strlen($new_password) < 4) {
-            $error = "የይለፍ ቃል ቢያንስ 4 ዲጂት መሆን አለበት!";
+        } elseif (strlen($new_password) < 6) {
+            $error = "የይለፍ ቃል ቢያንስ 6 ዲጂት መሆን አለበት!";
+        } elseif ($is_first_login && $new_password === '123') {
+            $error = "እባክዎ ከነባሪው (123) የተለየ አዲስ የይለፍ ቃል ይምረጡ!";
         } else {
             $hashed_password = hashPassword($new_password);
             
@@ -37,6 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             
             if ($updated) {
                 $_SESSION['first_login'] = 0;
+                session_regenerate_id(true);
                 $success = "የይለፍ ቃል በትክክል ተቀይሯል! እንኳን ደህና መጡ!";
                 
                 $redirect = "dashboard_teacher.php";
@@ -314,6 +328,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             <form method="POST" action="">
                 <?php echo csrfField(); ?>
+                <?php if (intval($user['first_login'] ?? 0) !== 1): ?>
+                <div class="form-group">
+                    <label>የአሁኑ የይለፍ ቃል</label>
+                    <div class="input-group">
+                        <span class="input-icon">🔒</span>
+                        <input type="password" name="current_password" class="form-control"
+                               placeholder="የአሁኑ የይለፍ ቃል" required>
+                    </div>
+                </div>
+                <?php endif; ?>
                 <div class="form-group">
                     <label>አዲስ የይለፍ ቃል</label>
                     <div class="input-group">
@@ -333,7 +357,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 </div>
 
                 <div class="password-hint">
-                    <span>💡</span> ቢያንስ 4 ዲጂት መሆን አለበት
+                    <span>💡</span> ቢያንስ 6 ዲጂት መሆን አለበት
                 </div>
 
                 <button type="submit" class="btn-change">

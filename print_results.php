@@ -2,6 +2,7 @@
 require_once 'db.php';
 requireAdmin();
 
+$semester_all = (($_GET['semester_id'] ?? '') === 'all');
 $semester_id = isset($_GET['semester_id']) ? intval($_GET['semester_id']) : 0;
 $class_id = isset($_GET['class_id']) ? intval($_GET['class_id']) : 0;
 $student_id = isset($_GET['student_id']) ? intval($_GET['student_id']) : 0;
@@ -20,65 +21,62 @@ $results_published = $current_semester && !empty($current_semester['results_publ
 $can_view_results = $is_admin || $results_published;
 
 // Get all semesters for dropdown
-$all_semesters = dbQuery($conn, "SELECT * FROM semesters ORDER BY id DESC");
+$all_semesters = dbFetchAll($conn, "SELECT * FROM semesters ORDER BY id DESC");
 
 // Get all classes for dropdown
-$classes = dbQuery($conn, "SELECT * FROM classes ORDER BY name");
+$classes = dbFetchAll($conn, "SELECT * FROM classes ORDER BY name");
 
 // Get students for selected class (with search filter)
 $students = null;
 if ($class_id > 0) {
     if (!empty($student_search)) {
         $searchParam = '%' . $student_search . '%';
-        $students = dbQuery($conn, "SELECT id, name FROM students WHERE class_id = ? AND name LIKE ? AND (is_deleted = 0 OR is_deleted IS NULL) ORDER BY name", "is", [$class_id, $searchParam]);
+        $students = dbFetchAll($conn, "SELECT id, name FROM students WHERE class_id = ? AND name LIKE ? AND (is_deleted = 0 OR is_deleted IS NULL) ORDER BY name", "is", [$class_id, $searchParam]);
     } else {
-        $students = dbQuery($conn, "SELECT id, name FROM students WHERE class_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) ORDER BY name", "i", [$class_id]);
+        $students = dbFetchAll($conn, "SELECT id, name FROM students WHERE class_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) ORDER BY name", "i", [$class_id]);
     }
 }
 
-// Get results with teacher information
-$results_query = "SELECT 
+// Get results with teacher information (prepared; "all semesters" drops
+// the semester filters instead of silently falling back to current)
+$sem_tc = $semester_all ? "" : " AND tc.semester_id = ?";
+$sem_m = $semester_all ? "" : " AND m.semester_id = ?";
+$base_params = $semester_all ? [] : [$semester_id, $semester_id];
+$base_types = $semester_all ? "" : "ii";
+
+$results_query = "SELECT
                   s.id as student_id,
-                  s.name as student_name, 
+                  s.name as student_name,
                   s.parent_phone,
-                  c.name as class_name, 
+                  c.name as class_name,
                   c.id as class_id,
                   u.name as teacher_name,
                   u.id as teacher_id,
                   m.assignment,
                   m.participation,
                   m.attendance,
-                  m.mid, 
-                  m.final, 
+                  m.mid,
+                  m.final,
                   m.total
                   FROM students s
                   JOIN classes c ON s.class_id = c.id
-                  JOIN teacher_class tc ON c.id = tc.class_id AND tc.semester_id = " . intval($semester_id) . "
+                  JOIN teacher_class tc ON c.id = tc.class_id" . $sem_tc . "
                   JOIN users u ON tc.teacher_id = u.id
-                  LEFT JOIN marks m ON s.id = m.student_id 
-                      AND m.semester_id = " . intval($semester_id) . "
+                  LEFT JOIN marks m ON s.id = m.student_id" . $sem_m . "
                       AND m.teacher_id = u.id
                   WHERE (s.is_deleted = 0 OR s.is_deleted IS NULL)";
-                  
-if ($class_id > 0) {
-    $results_query .= " AND s.class_id = " . intval($class_id);
-}
-if ($student_id > 0) {
-    $results_query .= " AND s.id = " . intval($student_id);
-}
-if (!empty($student_search)) {
-    // Use addcslashes to neutralise LIKE wildcards in user input before escaping
-    $escaped_search = mysqli_real_escape_string($conn, addcslashes($student_search, '%_\\'));
-    $results_query .= " AND s.name LIKE '%$escaped_search%'";
-}
+$results_params = $base_params;
+$results_types = $base_types;
+if ($class_id > 0) { $results_query .= " AND s.class_id = ?"; $results_types .= "i"; $results_params[] = $class_id; }
+if ($student_id > 0) { $results_query .= " AND s.id = ?"; $results_types .= "i"; $results_params[] = $student_id; }
+if (!empty($student_search)) { $results_query .= " AND s.name LIKE ?"; $results_types .= "s"; $results_params[] = '%' . addcslashes($student_search, '%_\\') . '%'; }
 $results_query .= " ORDER BY c.id, s.name, u.name";
-
-$results = mysqli_query($conn, $results_query);
+$results = dbFetchAll($conn, $results_query, $results_types, $results_params);
 
 // Calculate average per student and rank them BY CLASS
-$avg_query = "SELECT 
+$avg_query = "SELECT
               s.id as student_id,
-              s.name as student_name, 
+              s.name as student_name,
               c.id as class_id,
               c.name as class_name,
               COUNT(DISTINCT u.id) as teacher_count,
@@ -87,44 +85,34 @@ $avg_query = "SELECT
               COUNT(m.id) as marks_count
               FROM students s
               JOIN classes c ON s.class_id = c.id
-              JOIN teacher_class tc ON c.id = tc.class_id AND tc.semester_id = " . intval($semester_id) . "
+              JOIN teacher_class tc ON c.id = tc.class_id" . $sem_tc . "
               JOIN users u ON tc.teacher_id = u.id
-              LEFT JOIN marks m ON s.id = m.student_id 
-                  AND m.semester_id = " . intval($semester_id) . "
+              LEFT JOIN marks m ON s.id = m.student_id" . $sem_m . "
                   AND m.teacher_id = u.id
               WHERE (s.is_deleted = 0 OR s.is_deleted IS NULL)";
-
-if ($class_id > 0) {
-    $avg_query .= " AND s.class_id = " . intval($class_id);
-}
-if ($student_id > 0) {
-    $avg_query .= " AND s.id = " . intval($student_id);
-}
-if (!empty($student_search)) {
-    $escaped_search = mysqli_real_escape_string($conn, addcslashes($student_search, '%_\\'));
-    $avg_query .= " AND s.name LIKE '%$escaped_search%'";
-}
-
+$avg_params = $base_params;
+$avg_types = $base_types;
+if ($class_id > 0) { $avg_query .= " AND s.class_id = ?"; $avg_types .= "i"; $avg_params[] = $class_id; }
+if ($student_id > 0) { $avg_query .= " AND s.id = ?"; $avg_types .= "i"; $avg_params[] = $student_id; }
+if (!empty($student_search)) { $avg_query .= " AND s.name LIKE ?"; $avg_types .= "s"; $avg_params[] = '%' . addcslashes($student_search, '%_\\') . '%'; }
 $avg_query .= " GROUP BY s.id, s.name, c.id, c.name
                 HAVING marks_count > 0
                 ORDER BY c.id, avg_total DESC";
-
-$avg_results = mysqli_query($conn, $avg_query);
+$avg_results = dbFetchAll($conn, $avg_query, $avg_types, $avg_params);
 
 // Calculate statistics for the class
-$stats_query = "SELECT 
+$stats_query = "SELECT
                 COUNT(DISTINCT s.id) as total_students,
                 COUNT(DISTINCT u.id) as total_teachers
                 FROM students s
                 JOIN classes c ON s.class_id = c.id
-                LEFT JOIN teacher_class tc ON c.id = tc.class_id AND tc.semester_id = " . intval($semester_id) . "
+                LEFT JOIN teacher_class tc ON c.id = tc.class_id" . ($semester_all ? "" : " AND tc.semester_id = ?") . "
                 LEFT JOIN users u ON tc.teacher_id = u.id
                 WHERE (s.is_deleted = 0 OR s.is_deleted IS NULL)";
-if ($class_id > 0) {
-    $stats_query .= " AND s.class_id = " . intval($class_id);
-}
-$stats_result = mysqli_query($conn, $stats_query);
-$stats = mysqli_fetch_assoc($stats_result);
+$stats_types = $semester_all ? "" : "i";
+$stats_params = $semester_all ? [] : [$semester_id];
+if ($class_id > 0) { $stats_query .= " AND s.class_id = ?"; $stats_types .= "i"; $stats_params[] = $class_id; }
+$stats = dbFetchOne($conn, $stats_query, $stats_types, $stats_params) ?: ['total_students' => 0, 'total_teachers' => 0];
 $nav_active = 'print_results';
 ?>
 <!DOCTYPE html>
@@ -708,17 +696,16 @@ $nav_active = 'print_results';
             <div class="control-group">
                 <label>📅 ሴሚስተር</label>
                 <select id="semesterSelect" onchange="filterSemester()">
-                    <option value="">ሁሉም</option>
-                    <?php 
-                    mysqli_data_seek($all_semesters, 0);
-                    while($sem = mysqli_fetch_assoc($all_semesters)): 
-                        $selected = $sem['id'] == $semester_id ? 'selected' : '';
+                    <option value="all" <?php echo $semester_all ? 'selected' : ''; ?>>ሁሉም</option>
+                    <?php
+                    foreach($all_semesters as $sem):
+                        $selected = (!$semester_all && $sem['id'] == $semester_id) ? 'selected' : '';
                         $status_text = $sem['status'] == 'active' ? ' (ንቁ)' : ' (ዝግ)';
                     ?>
                     <option value="<?php echo $sem['id']; ?>" <?php echo $selected; ?>>
                         <?php echo htmlspecialchars($sem['name'] . $status_text); ?>
                     </option>
-                    <?php endwhile; ?>
+                    <?php endforeach; ?>
                 </select>
             </div>
 
@@ -726,14 +713,11 @@ $nav_active = 'print_results';
                 <label>📚 ክፍል</label>
                 <select id="classSelect" onchange="filterClass()">
                     <option value="">ሁሉም ክፍሎች</option>
-                    <?php 
-                    mysqli_data_seek($classes, 0);
-                    while($class = mysqli_fetch_assoc($classes)): 
-                    ?>
+                    <?php foreach($classes as $class): ?>
                     <option value="<?php echo $class['id']; ?>" <?php echo $class_id == $class['id'] ? 'selected' : ''; ?>>
                         <?php echo htmlspecialchars($class['name']); ?>
                     </option>
-                    <?php endwhile; ?>
+                    <?php endforeach; ?>
                 </select>
             </div>
             
@@ -746,19 +730,16 @@ $nav_active = 'print_results';
                 <span class="search-icon">🔍</span>
             </div>
             
-            <?php if($students && mysqli_num_rows($students) > 0): ?>
+            <?php if(!empty($students)): ?>
             <div class="control-group">
                 <label>👤 ተማሪ</label>
                 <select id="studentSelect" onchange="filterStudent()">
                     <option value="">ሁሉም</option>
-                    <?php 
-                    mysqli_data_seek($students, 0);
-                    while($student = mysqli_fetch_assoc($students)): 
-                    ?>
+                    <?php foreach($students as $student): ?>
                     <option value="<?php echo $student['id']; ?>" <?php echo $student_id == $student['id'] ? 'selected' : ''; ?>>
                         <?php echo htmlspecialchars($student['name']); ?>
                     </option>
-                    <?php endwhile; ?>
+                    <?php endforeach; ?>
                 </select>
             </div>
             <?php endif; ?>
@@ -808,7 +789,7 @@ $nav_active = 'print_results';
 
         <!-- Results Table -->
         <?php 
-        if($results && mysqli_num_rows($results) > 0):
+        if(!empty($results)):
             $current_class = '';
             $current_student = '';
         ?>
@@ -836,7 +817,7 @@ $nav_active = 'print_results';
                 <?php 
                 $counter = 1;
                 $student_counter = 1;
-                while($row = mysqli_fetch_assoc($results)): 
+                foreach($results as $row): 
                     if($current_class != $row['class_name']):
                         $current_class = $row['class_name'];
                         $student_counter = 1;
@@ -847,7 +828,7 @@ $nav_active = 'print_results';
                 <?php endif; ?>
                 
                 <?php 
-                $student_key = $row['student_name'] . $row['class_name'];
+                $student_key = $row['student_id'] . '|' . $row['class_id'];
                 if($current_student != $student_key):
                     $current_student = $student_key;
                     $counter = $student_counter++;
@@ -858,18 +839,18 @@ $nav_active = 'print_results';
                     <td><?php echo htmlspecialchars($row['parent_phone'] ?: '-'); ?></td>
                     <td>
                         <?php echo htmlspecialchars($row['teacher_name']); ?>
-                        <?php if(!$row['total']): ?>
+                        <?php if($row['total'] === null || $row['total'] === ''): ?>
                             <span style="color:#999; font-size:10px;"> (አልተመዘገበም)</span>
                         <?php endif; ?>
                     </td>
-                    <td class="mark-cell"><?php echo $row['assignment'] ? number_format($row['assignment'],1) : '-'; ?></td>
-                    <td class="mark-cell"><?php echo $row['participation'] ? number_format($row['participation'],1) : '-'; ?></td>
-                    <td class="mark-cell"><?php echo $row['attendance'] ? number_format($row['attendance'],1) : '-'; ?></td>
-                    <td class="mark-cell"><?php echo $row['mid'] ? number_format($row['mid'],1) : '-'; ?></td>
-                    <td class="mark-cell"><?php echo $row['final'] ? number_format($row['final'],1) : '-'; ?></td>
-                    <td class="total-cell"><?php echo $row['total'] ? number_format($row['total'],1) : '-'; ?></td>
+                    <td class="mark-cell"><?php echo ($row['assignment'] !== null && $row['assignment'] !== '') ? number_format($row['assignment'],1) : '-'; ?></td>
+                    <td class="mark-cell"><?php echo ($row['participation'] !== null && $row['participation'] !== '') ? number_format($row['participation'],1) : '-'; ?></td>
+                    <td class="mark-cell"><?php echo ($row['attendance'] !== null && $row['attendance'] !== '') ? number_format($row['attendance'],1) : '-'; ?></td>
+                    <td class="mark-cell"><?php echo ($row['mid'] !== null && $row['mid'] !== '') ? number_format($row['mid'],1) : '-'; ?></td>
+                    <td class="mark-cell"><?php echo ($row['final'] !== null && $row['final'] !== '') ? number_format($row['final'],1) : '-'; ?></td>
+                    <td class="total-cell"><?php echo ($row['total'] !== null && $row['total'] !== '') ? number_format($row['total'],1) : '-'; ?></td>
                     <td>
-                        <?php if($row['total']): 
+                        <?php if($row['total'] !== null && $row['total'] !== ''): 
                             $grade = getGradeStatus($row['total']);
                             $t = floatval($row['total']);
                             if($t >= 85) $grade_class = 'grade-excellent';
@@ -892,18 +873,18 @@ $nav_active = 'print_results';
                     <td></td>
                     <td>
                         <?php echo htmlspecialchars($row['teacher_name']); ?>
-                        <?php if(!$row['total']): ?>
+                        <?php if($row['total'] === null || $row['total'] === ''): ?>
                             <span style="color:#999; font-size:10px;"> (አልተመዘገበም)</span>
                         <?php endif; ?>
                     </td>
-                    <td class="mark-cell"><?php echo $row['assignment'] ? number_format($row['assignment'],1) : '-'; ?></td>
-                    <td class="mark-cell"><?php echo $row['participation'] ? number_format($row['participation'],1) : '-'; ?></td>
-                    <td class="mark-cell"><?php echo $row['attendance'] ? number_format($row['attendance'],1) : '-'; ?></td>
-                    <td class="mark-cell"><?php echo $row['mid'] ? number_format($row['mid'],1) : '-'; ?></td>
-                    <td class="mark-cell"><?php echo $row['final'] ? number_format($row['final'],1) : '-'; ?></td>
-                    <td class="total-cell"><?php echo $row['total'] ? number_format($row['total'],1) : '-'; ?></td>
+                    <td class="mark-cell"><?php echo ($row['assignment'] !== null && $row['assignment'] !== '') ? number_format($row['assignment'],1) : '-'; ?></td>
+                    <td class="mark-cell"><?php echo ($row['participation'] !== null && $row['participation'] !== '') ? number_format($row['participation'],1) : '-'; ?></td>
+                    <td class="mark-cell"><?php echo ($row['attendance'] !== null && $row['attendance'] !== '') ? number_format($row['attendance'],1) : '-'; ?></td>
+                    <td class="mark-cell"><?php echo ($row['mid'] !== null && $row['mid'] !== '') ? number_format($row['mid'],1) : '-'; ?></td>
+                    <td class="mark-cell"><?php echo ($row['final'] !== null && $row['final'] !== '') ? number_format($row['final'],1) : '-'; ?></td>
+                    <td class="total-cell"><?php echo ($row['total'] !== null && $row['total'] !== '') ? number_format($row['total'],1) : '-'; ?></td>
                     <td>
-                        <?php if($row['total']): 
+                        <?php if($row['total'] !== null && $row['total'] !== ''): 
                             $grade = getGradeStatus($row['total']);
                             $t = floatval($row['total']);
                             if($t >= 85) $grade_class = 'grade-excellent';
@@ -920,7 +901,7 @@ $nav_active = 'print_results';
                     </td>
                 </tr>
                 <?php endif; ?>
-                <?php endwhile; ?>
+                <?php endforeach; ?>
             </tbody>
         </table>
         </div>
@@ -933,7 +914,7 @@ $nav_active = 'print_results';
         <?php endif; ?>
 
         <!-- Summary Section -->
-        <?php if($avg_results && mysqli_num_rows($avg_results) > 0): ?>
+        <?php if(!empty($avg_results)): ?>
         <div class="summary-section">
             <div class="summary-title">
                 <span>📊 የተማሪዎች አማካይ ውጤት እና ደረጃ (በክፍል)</span>
@@ -956,8 +937,7 @@ $nav_active = 'print_results';
                     $current_class = '';
                     $class_rank = 1;
                     
-                    mysqli_data_seek($avg_results, 0);
-                    while($avg_row = mysqli_fetch_assoc($avg_results)): 
+                    foreach($avg_results as $avg_row): 
                         $avg_total = $avg_row['avg_total'] ? number_format($avg_row['avg_total'], 2) : '0.00';
                         $total_marks = $avg_row['total_marks'] ? number_format($avg_row['total_marks'], 1) : '0';
                         
@@ -1001,7 +981,7 @@ $nav_active = 'print_results';
                     
                     <?php 
                         $class_rank++;
-                    endwhile; 
+                    endforeach; 
                     ?>
                 </tbody>
             </table>

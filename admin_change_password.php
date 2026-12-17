@@ -18,8 +18,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         
         if (!$user || !password_verify($current, $user['password'])) {
             $error = "የአሁኑ የይለፍ ቃል ትክክል አይደለም!";
-        } elseif (strlen($new) < 4) {
-            $error = "አዲስ የይለፍ ቃል ቢያንስ 4 ዲጂት መሆን አለበት!";
+        } elseif (strlen($new) < 6) {
+            $error = "አዲስ የይለፍ ቃል ቢያንስ 6 ዲጂት መሆን አለበት!";
         } elseif ($new !== $confirm) {
             $error = "ያስገቧቸው የይለፍ ቃሎች አይመሳሰሉም!";
         } else {

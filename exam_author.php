@@ -30,6 +30,15 @@ if ($is_admin) {
     }
 }
 
+// Semesters for the form (real ids + semester numbers from the DB)
+$all_semesters = dbFetchAll($conn, "SELECT id, name, semester_number, ethiopian_year, status FROM semesters ORDER BY ethiopian_year ASC, semester_number ASC, id ASC");
+if (empty($all_semesters)) {
+    $all_semesters = [
+        ['id' => 1, 'name' => '1ኛ መንፈቀ ዓመት', 'semester_number' => 1],
+        ['id' => 2, 'name' => '2ኛ መንፈቀ ዓመት', 'semester_number' => 2],
+    ];
+}
+
 // Available system subjects
 $allSubjectsList = getSubjects($conn);
 $system_subjects = [];
@@ -54,8 +63,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     }
 }
 
-// 1. DELETE EXAM
-if ($action === 'delete' && $exam_id > 0) {
+// 1. DELETE EXAM (POST + CSRF only; never on GET)
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $action === 'delete' && $exam_id > 0) {
     $check = dbFetchOne($conn, "SELECT * FROM exams WHERE id = ?", "i", [$exam_id]);
     if ($check && ($is_admin || ($check['teacher_id'] == $teacher_id && $check['status'] !== 'approved'))) {
         dbExecute($conn, "DELETE FROM exam_questions WHERE exam_id = ?", "i", [$exam_id]);
@@ -68,8 +77,8 @@ if ($action === 'delete' && $exam_id > 0) {
     $exam_id = 0;
 }
 
-// 2. DUPLICATE EXAM
-if ($action === 'duplicate' && $exam_id > 0) {
+// 2. DUPLICATE EXAM (POST + CSRF only; never on GET)
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $action === 'duplicate' && $exam_id > 0) {
     $src = dbFetchOne($conn, "SELECT * FROM exams WHERE id = ?", "i", [$exam_id]);
     if ($src && ($is_admin || $src['teacher_id'] == $teacher_id)) {
         $new_title = ($src['title'] ?? 'ፈተና') . " (ቅጂ)";
@@ -77,7 +86,8 @@ if ($action === 'duplicate' && $exam_id > 0) {
             "INSERT INTO exams (teacher_id, class_id, subject_name, semester_id, ethiopian_year, exam_type, title, instructions, total_marks, duration_minutes, status) 
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft')",
             "iisiisssdi",
-            [$teacher_id, $src['class_id'], $src['subject_name'], $src['semester_id'], $src['ethiopian_year'], $src['exam_type'], $new_title, $src['instructions'] ?? '', $src['total_marks'] ?? 100, $src['duration_minutes'] ?? 60]
+            // Keep the original teacher as owner so the copy stays in their list
+            [intval($src['teacher_id']), $src['class_id'], $src['subject_name'], $src['semester_id'], $src['ethiopian_year'], $src['exam_type'], $new_title, $src['instructions'] ?? '', $src['total_marks'] ?? 100, $src['duration_minutes'] ?? 60]
         );
         if ($dup_exam_id) {
             $src_questions = dbFetchAll($conn, "SELECT * FROM exam_questions WHERE exam_id = ? ORDER BY order_num ASC, id ASC", "i", [$exam_id]);
@@ -109,8 +119,74 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($action === 'save' || $act
     $duration_minutes = max(10, intval($_POST['duration_minutes'] ?? 60));
     $questions_raw = $_POST['questions'] ?? [];
 
+    // Class scoping: a teacher may only create exams for classes assigned to them
+    $my_class_ids = array_map('intval', array_column($my_classes, 'class_id'));
+    $class_allowed = $is_admin || in_array($class_id, $my_class_ids, true);
+
+    // Submit validation: an exam sent to admin must be complete and answerable
+    $validation_error = '';
+    if ($action === 'submit_to_admin') {
+        $valid_count = 0;
+        if (is_array($questions_raw)) {
+            $qno = 0;
+            foreach ($questions_raw as $q) {
+                $qno++;
+                $q_text = trim((string)($q['text'] ?? ''));
+                if ($q_text === '') continue;
+                $valid_count++;
+                $q_type = (string)($q['type'] ?? 'choice');
+                $correct = trim((string)($q['correct_answer'] ?? ''));
+                if ($q_type === 'choice') {
+                    $opt_letters = ['ሀ' => 'choice_a', 'ለ' => 'choice_b', 'ሐ' => 'choice_c', 'መ' => 'choice_d', 'ሠ' => 'choice_e'];
+                    $filled = [];
+                    foreach ($opt_letters as $letter => $key) {
+                        if (trim((string)($q[$key] ?? '')) !== '') $filled[] = $letter;
+                    }
+                    if (count($filled) < 2) {
+                        $validation_error = "ጥያቄ {$qno}፦ የምርጫ ጥያቄ ቢያንስ 2 አማራጮች ሊኖሩት ይገባል!";
+                        break;
+                    }
+                    if (!in_array($correct, $filled, true)) {
+                        $validation_error = "ጥያቄ {$qno}፦ ትክክለኛው መልስ ከተሞሉት አማራጮች አንዱ መሆን አለበት!";
+                        break;
+                    }
+                } elseif ($q_type === 'true_false') {
+                    if (!in_array($correct, ['እውነት', 'ሐሰት'], true)) {
+                        $validation_error = "ጥያቄ {$qno}፦ የእውነት/ሐሰት መልስ ይምረጡ!";
+                        break;
+                    }
+                } elseif ($q_type === 'matching') {
+                    $pairs = 0;
+                    $left_items = $q['match_left'] ?? [];
+                    $right_items = $q['match_right'] ?? [];
+                    if (is_array($left_items)) {
+                        foreach ($left_items as $idx => $l_val) {
+                            if (trim((string)$l_val) !== '' && trim((string)($right_items[$idx] ?? '')) !== '') $pairs++;
+                        }
+                    }
+                    if ($pairs < 2) {
+                        $validation_error = "ጥያቄ {$qno}፦ የማዛመድ ጥያቄ ቢያንስ 2 ሙሉ ጥንዶች ሊኖሩት ይገባል!";
+                        break;
+                    }
+                } elseif ($q_type === 'blank') {
+                    if ($correct === '') {
+                        $validation_error = "ጥያቄ {$qno}፦ የባዶ ቦታው ትክክለኛ መልስ ያስገቡ!";
+                        break;
+                    }
+                }
+            }
+        }
+        if ($validation_error === '' && $valid_count === 0) {
+            $validation_error = "እባክዎ ቢያንስ አንድ ጥያቄ ያክሉ!";
+        }
+    }
+
     if ($class_id <= 0 || empty($subject_name)) {
         $error = "እባክዎ ክፍል እና የትምህርት ዓይነት በትክክል ይምረጡ!";
+    } elseif (!$class_allowed) {
+        $error = "ይህ ክፍል ለእርስዎ አልተመደበም! እባክዎ ትምህርት ክፍልን ያነጋግሩ።";
+    } elseif ($validation_error !== '') {
+        $error = $validation_error;
     } else {
         $class_info = dbFetchOne($conn, "SELECT name FROM classes WHERE id = ?", "i", [$class_id]);
         $raw_c_name = $class_info ? $class_info['name'] : "ክፍል";
@@ -123,7 +199,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($action === 'save' || $act
         $sub_clean = preg_replace('/\(.*?\)/u', '', $subject_name);
         $sub_clean = trim(preg_replace('/\s+/u', ' ', $sub_clean));
 
-        $sem_name = ($exam_semester_id == 2) ? "2ኛመንፈቀ ዓመት" : "1ኛመንፈቀ ዓመት";
+        $sem_row = dbFetchOne($conn, "SELECT semester_number FROM semesters WHERE id = ?", "i", [$exam_semester_id]);
+        $sem_num = $sem_row ? intval($sem_row['semester_number'] ?? 1) : (($exam_semester_id == 2) ? 2 : 1);
+        $sem_name = ($sem_num === 2) ? "2ኛመንፈቀ ዓመት" : "1ኛመንፈቀ ዓመት";
         $type_label = ($exam_type === 'final') ? "የማጠቃለያ ፈተና" : (($exam_type === 'quiz') ? "የክፍል ፈተና" : "የአጋማሽ ፈተና");
 
         // Always enforce clean, standardized title without extra schedules or English labels
@@ -134,7 +212,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($action === 'save' || $act
         $total_marks = 0.0;
         if (is_array($questions_raw)) {
             foreach ($questions_raw as $q) {
-                $total_marks += floatval($q['marks'] ?? 0);
+                if (trim((string)($q['text'] ?? '')) === '') continue;
+                $total_marks += max(0.25, floatval($q['marks'] ?? 0));
             }
         }
         if ($total_marks <= 0) {
@@ -142,10 +221,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($action === 'save' || $act
         }
 
         $target_exam_id = 0;
+        mysqli_begin_transaction($conn);
         if ($exam_id > 0) {
             $existing = dbFetchOne($conn, "SELECT * FROM exams WHERE id = ?", "i", [$exam_id]);
-            if (!$existing || (!$is_admin && $existing['teacher_id'] != $teacher_id && $existing['status'] === 'approved')) {
+            if (!$existing || (!$is_admin && intval($existing['teacher_id']) !== $teacher_id)) {
                 $error = "ፈተናውን ለማስተካከል ፈቃድ የለዎትም።";
+            } elseif (!$is_admin && $existing['status'] === 'approved') {
+                $error = "የጸደቀ ፈተና ሊስተካከል አይችልም። እባክዎ ትምህርት ክፍልን ያነጋግሩ።";
             } else {
                 dbExecute($conn, 
                     "UPDATE exams SET class_id = ?, subject_name = ?, semester_id = ?, ethiopian_year = ?, exam_type = ?, title = ?, instructions = ?, total_marks = ?, duration_minutes = ?, status = ? 
@@ -167,10 +249,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($action === 'save' || $act
         if (!empty($target_exam_id)) {
             dbExecute($conn, "DELETE FROM exam_questions WHERE exam_id = ?", "i", [$target_exam_id]);
 
+            $save_failed = false;
             if (is_array($questions_raw)) {
                 $order = 1;
                 foreach ($questions_raw as $q) {
                     $q_type = (string)($q['type'] ?? 'choice');
+                    if (!in_array($q_type, ['choice', 'true_false', 'matching', 'blank', 'workout'], true)) $q_type = 'choice';
                     $q_text = trim((string)($q['text'] ?? ''));
                     if ($q_text === '') continue;
 
@@ -208,21 +292,48 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($action === 'save' || $act
                         $options_json = json_encode($matching_pairs, JSON_UNESCAPED_UNICODE);
                     }
 
-                    dbExecute($conn, 
-                        "INSERT INTO exam_questions (exam_id, section_title, question_type, question_text, options_json, correct_answer, marks, order_num, blank_lines) 
+                    $ins_ok = dbExecute($conn,
+                        "INSERT INTO exam_questions (exam_id, section_title, question_type, question_text, options_json, correct_answer, marks, order_num, blank_lines)
                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         "isssssdii",
                         [$target_exam_id, $sec_title, $q_type, $q_text, $options_json, $correct, $q_marks, $order, $q_blank_lines]
                     );
+                    if (!$ins_ok) { $save_failed = true; break; }
                     $order++;
                 }
             }
 
-            $succ_msg = ($action === 'submit_to_admin') 
-                ? "ፈተናው በተሳካ ሁኔታ ተዘጋጅቶ ለትምህርት ክፍል ተልኳል! ✅"
-                : "ፈተናው በረቂቅነት (Draft) ተቀምጧል! 💾";
-            header("Location: exam_author.php?msg=" . urlencode($succ_msg));
-            exit();
+            if ($save_failed || !mysqli_commit($conn)) {
+                mysqli_rollback($conn);
+                $error = "ፈተናውን በማስቀመጥ ላይ ስህተት ተከስቷል! እባክዎ እንደገና ይሞክሩ።";
+            }
+
+            // Notify admins when a teacher submits an exam for review
+            if ($error === '' && $action === 'submit_to_admin') {
+                $admins = dbFetchAll($conn, "SELECT id FROM users WHERE role = 'admin' AND status = 'active'");
+                $teacher_name = trim((string)($_SESSION['user_name'] ?? 'መምህር'));
+                foreach ($admins as $adm) {
+                    createNotification(
+                        $conn,
+                        "📝 አዲስ ፈተና ተልኳል",
+                        "{$teacher_name} ፈተና ልኳል፦ {$title}",
+                        ['user_id' => intval($adm['id'])],
+                        'high',
+                        null,
+                        'exam_admin_manage.php'
+                    );
+                }
+            }
+
+            if ($error === '') {
+                $succ_msg = ($action === 'submit_to_admin')
+                    ? "ፈተናው በተሳካ ሁኔታ ተዘጋጅቶ ለትምህርት ክፍል ተልኳል! ✅"
+                    : "ፈተናው በረቂቅነት (Draft) ተቀምጧል! 💾";
+                header("Location: exam_author.php?msg=" . urlencode($succ_msg));
+                exit();
+            }
+        } else {
+            mysqli_rollback($conn);
         }
     }
 }
@@ -232,8 +343,73 @@ $editing_exam = null;
 $editing_questions = [];
 if (($action === 'edit' || $action === 'view') && $exam_id > 0) {
     $editing_exam = dbFetchOne($conn, "SELECT * FROM exams WHERE id = ?", "i", [$exam_id]);
+    // Teachers may only open their own exams; admins may open any
+    if ($editing_exam && !$is_admin && intval($editing_exam['teacher_id']) !== $teacher_id) {
+        $editing_exam = null;
+        $error = "ይህን ፈተና የማየት ፈቃድ የለዎትም!";
+    }
     if ($editing_exam) {
         $editing_questions = dbFetchAll($conn, "SELECT * FROM exam_questions WHERE exam_id = ? ORDER BY order_num ASC, id ASC", "i", [$exam_id]);
+    }
+}
+
+// Failed save/submit: re-render the form with everything the teacher typed,
+// so one validation mistake never wipes a whole exam.
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($action === 'save' || $action === 'submit_to_admin') && $error !== '') {
+    $editing_exam = [
+        'id' => $exam_id,
+        'class_id' => intval($_POST['class_id'] ?? 0),
+        'subject_name' => trim((string)($_POST['subject_name'] ?? '')),
+        'semester_id' => intval($_POST['semester_id'] ?? $semester_id),
+        'ethiopian_year' => intval($_POST['ethiopian_year'] ?? $active_year),
+        'exam_type' => trim((string)($_POST['exam_type'] ?? 'mid')),
+        'instructions' => trim((string)($_POST['instructions'] ?? '')),
+        'duration_minutes' => max(10, intval($_POST['duration_minutes'] ?? 60)),
+        'status' => 'draft',
+        'admin_feedback' => '',
+    ];
+    $editing_questions = [];
+    $posted_questions = $_POST['questions'] ?? [];
+    if (is_array($posted_questions)) {
+        $order = 1;
+        foreach ($posted_questions as $q) {
+            if (!is_array($q)) continue;
+            $q_type = (string)($q['type'] ?? 'choice');
+            $options_json = null;
+            if ($q_type === 'choice') {
+                $opts = [];
+                if (!empty($q['choice_a'])) $opts['ሀ'] = trim((string)$q['choice_a']);
+                if (!empty($q['choice_b'])) $opts['ለ'] = trim((string)$q['choice_b']);
+                if (!empty($q['choice_c'])) $opts['ሐ'] = trim((string)$q['choice_c']);
+                if (!empty($q['choice_d'])) $opts['መ'] = trim((string)$q['choice_d']);
+                if (!empty($q['choice_e'])) $opts['ሠ'] = trim((string)$q['choice_e']);
+                $options_json = json_encode($opts, JSON_UNESCAPED_UNICODE);
+            } elseif ($q_type === 'matching') {
+                $matching_pairs = [];
+                $left_items = $q['match_left'] ?? [];
+                $right_items = $q['match_right'] ?? [];
+                if (is_array($left_items)) {
+                    foreach ($left_items as $idx => $l_val) {
+                        $l_trim = trim((string)$l_val);
+                        $r_trim = trim((string)($right_items[$idx] ?? ''));
+                        if ($l_trim !== '' || $r_trim !== '') {
+                            $matching_pairs[] = ['num' => $idx + 1, 'left' => $l_trim, 'right' => $r_trim];
+                        }
+                    }
+                }
+                $options_json = json_encode($matching_pairs, JSON_UNESCAPED_UNICODE);
+            }
+            $editing_questions[] = [
+                'section_title' => trim((string)($q['section_title'] ?? '')),
+                'question_type' => $q_type,
+                'question_text' => trim((string)($q['text'] ?? '')),
+                'options_json' => $options_json,
+                'correct_answer' => trim((string)($q['correct_answer'] ?? '')),
+                'marks' => floatval($q['marks'] ?? 1.0),
+                'order_num' => $order++,
+                'blank_lines' => max(1, min(20, intval($q['blank_lines'] ?? 3))),
+            ];
+        }
     }
 }
 
@@ -927,8 +1103,13 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                     <div class="form-group">
                         <label for="semester_id">መንፈቀ ዓመት (ሰሚስተር)</label>
                         <select name="semester_id" id="semester_id" class="form-control" onchange="autoFillTitle(); triggerAutoSave();">
-                            <option value="1" <?php echo ($curr_sem == 1) ? 'selected' : ''; ?>>1ኛ መንፈቀ ዓመት</option>
-                            <option value="2" <?php echo ($curr_sem == 2) ? 'selected' : ''; ?>>2ኛ መንፈቀ ዓመት</option>
+                            <?php foreach ($all_semesters as $sem_opt):
+                                $sem_label = (intval($sem_opt['semester_number'] ?? 0) === 2) ? '2ኛ መንፈቀ ዓመት'
+                                    : ((intval($sem_opt['semester_number'] ?? 0) === 1) ? '1ኛ መንፈቀ ዓመት' : (string)($sem_opt['name'] ?? ''));
+                                if (!empty($sem_opt['ethiopian_year'])) $sem_label .= ' (' . intval($sem_opt['ethiopian_year']) . ' ዓ.ም)';
+                            ?>
+                            <option value="<?php echo intval($sem_opt['id']); ?>" <?php echo ($curr_sem == intval($sem_opt['id'])) ? 'selected' : ''; ?>><?php echo htmlspecialchars($sem_label); ?></option>
+                            <?php endforeach; ?>
                         </select>
                     </div>
 
@@ -1022,7 +1203,7 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                                             <div class="q-actions">
                                                 <button type="button" class="btn btn-sm btn-outline" title="ወደ ላይ" onclick="moveQuestion(<?php echo $q_num; ?>, -1)">⬆️</button>
                                                 <button type="button" class="btn btn-sm btn-outline" title="ወደ ታች" onclick="moveQuestion(<?php echo $q_num; ?>, 1)">⬇️</button>
-                                                <button type="button" class="btn btn-sm btn-danger" title="ሰርዝ" onclick="removeQuestion(<?php echo $q_num; ?>)">🗑️</button>
+                                                <button type="button" class="btn btn-sm btn-danger" title="ሰርዝ" onclick="removeQuestion(this, <?php echo $q_num; ?>)">🗑️</button>
                                             </div>
                                         </div>
                                     </div>
@@ -1046,6 +1227,7 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                                                 <div class="option-item"><span class="option-letter">ለ.</span><input type="text" name="questions[<?php echo $q_num; ?>][choice_b]" value="<?php echo htmlspecialchars((string)($opts['ለ'] ?? '')); ?>" class="form-control" placeholder="አማራጭ ለ" oninput="triggerAutoSave();"></div>
                                                 <div class="option-item"><span class="option-letter">ሐ.</span><input type="text" name="questions[<?php echo $q_num; ?>][choice_c]" value="<?php echo htmlspecialchars((string)($opts['ሐ'] ?? '')); ?>" class="form-control" placeholder="አማራጭ ሐ" oninput="triggerAutoSave();"></div>
                                                 <div class="option-item"><span class="option-letter">መ.</span><input type="text" name="questions[<?php echo $q_num; ?>][choice_d]" value="<?php echo htmlspecialchars((string)($opts['መ'] ?? '')); ?>" class="form-control" placeholder="አማራጭ መ" oninput="triggerAutoSave();"></div>
+                                                <div class="option-item"><span class="option-letter">ሠ.</span><input type="text" name="questions[<?php echo $q_num; ?>][choice_e]" value="<?php echo htmlspecialchars((string)($opts['ሠ'] ?? '')); ?>" class="form-control" placeholder="አማራጭ ሠ (አማራጭ)" oninput="triggerAutoSave();"></div>
                                             </div>
                                             <div style="margin-top:10px; display:flex; align-items:center; gap:8px;">
                                                 <label style="font-size:0.85rem; font-weight:700; color:#1e3a8a;">ትክክለኛ መልስ፦</label>
@@ -1055,6 +1237,7 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                                                     <option value="ለ" <?php echo (($q['correct_answer'] ?? '') === 'ለ') ? 'selected' : ''; ?>>ለ</option>
                                                     <option value="ሐ" <?php echo (($q['correct_answer'] ?? '') === 'ሐ') ? 'selected' : ''; ?>>ሐ</option>
                                                     <option value="መ" <?php echo (($q['correct_answer'] ?? '') === 'መ') ? 'selected' : ''; ?>>መ</option>
+                                                    <option value="ሠ" <?php echo (($q['correct_answer'] ?? '') === 'ሠ') ? 'selected' : ''; ?>>ሠ</option>
                                                 </select>
                                             </div>
                                         <?php elseif ($q_type === 'true_false'): ?>
@@ -1066,9 +1249,10 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                                         <?php elseif ($q_type === 'matching'): ?>
                                             <div style="margin-top:10px;">
                                                 <p style="margin:0 0 6px 0; font-size:0.85rem; font-weight:700; color:#1e3a8a;">የ 'ሀ' ረድፍ እና የ 'ለ' ረድፍ ማዛመጃዎች፦</p>
-                                                <?php 
+                                                <div class="matching-rows">
+                                                <?php
                                                     $pairs = is_array($opts) ? $opts : [];
-                                                    for ($p_idx = 0; $p_idx < max(4, count($pairs)); $p_idx++): 
+                                                    for ($p_idx = 0; $p_idx < max(4, count($pairs)); $p_idx++):
                                                         $pair = $pairs[$p_idx] ?? ['left' => '', 'right' => ''];
                                                 ?>
                                                     <div style="display:flex; gap:10px; margin-bottom:6px; align-items:center;">
@@ -1078,6 +1262,8 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                                                         <input type="text" name="questions[<?php echo $q_num; ?>][match_right][]" value="<?php echo htmlspecialchars((string)($pair['right'] ?? '')); ?>" class="form-control" placeholder="ረድፍ 'ለ' ንጥል" oninput="triggerAutoSave();">
                                                     </div>
                                                 <?php endfor; ?>
+                                                </div>
+                                                <button type="button" class="btn btn-sm btn-outline add-match-btn" onclick="addMatchingRow(this, <?php echo $q_num; ?>)">➕ ጥንድ ጨምር</button>
                                             </div>
                                         <?php elseif ($q_type === 'workout'): ?>
                                             <div style="margin-top:10px; display:flex; gap:14px; flex-wrap:wrap;">
@@ -1115,7 +1301,7 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                         <button type="button" class="btn btn-secondary" onclick="submitExamForm('save')">
                             💾 ረቂቅ አስቀምጥ (Save Draft)
                         </button>
-                        <button type="button" class="btn btn-success" onclick="submitExamForm('submit_to_admin')">
+                        <button type="button" class="btn btn-success" onclick="submitExamForm('submit_to_admin', this)">
                             🚀 ወደ ትምህርት ክፍል ላክ (Submit)
                         </button>
                     </div>
@@ -1244,14 +1430,19 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                                             <a href="exam_author.php?action=edit&id=<?php echo $ex['id']; ?>" class="btn btn-sm btn-primary" title="አስተካክል">
                                                 ✏️ አርም
                                             </a>
-                                            <a href="exam_author.php?action=duplicate&id=<?php echo $ex['id']; ?>" class="btn btn-sm btn-outline" title="አባዛ (ቅጂ ውሰድ)">
-                                                📑 አባዛ
-                                            </a>
+                                            <form method="POST" style="display:inline;">
+                                                <?php echo csrfField(); ?>
+                                                <input type="hidden" name="action" value="duplicate">
+                                                <input type="hidden" name="exam_id" value="<?php echo $ex['id']; ?>">
+                                                <button type="submit" class="btn btn-sm btn-outline" title="አባዛ (ቅጂ ውሰድ)">📑 አባዛ</button>
+                                            </form>
                                             <?php if ($ex['status'] !== 'approved' || $is_admin): ?>
-                                                <a href="exam_author.php?action=delete&id=<?php echo $ex['id']; ?>" class="btn btn-sm btn-danger" 
-                                                   onclick="return confirm('እርግጠኛ ነዎት ይህ ፈተና ይሰረዝ?');" title="ሰርዝ">
-                                                    🗑️
-                                                </a>
+                                                <form method="POST" style="display:inline;" onsubmit="return twoTapConfirm(this)" data-arm-text="ፈተናው ይሰረዝ? እንደገና ይጫኑ">
+                                                    <?php echo csrfField(); ?>
+                                                    <input type="hidden" name="action" value="delete">
+                                                    <input type="hidden" name="exam_id" value="<?php echo $ex['id']; ?>">
+                                                    <button type="submit" class="btn btn-sm btn-danger" title="ሰርዝ">🗑️</button>
+                                                </form>
                                             <?php endif; ?>
                                         </td>
                                     </tr>
@@ -1399,7 +1590,7 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
 
             const boxes = document.querySelectorAll('.question-box');
             boxes.forEach((box, idx) => {
-                const qNum = idx + 1;
+                const qNum = parseInt((box.id || '').replace('qbox_', ''), 10) || (idx + 1);
                 const type = box.querySelector('.q-type-select')?.value || 'choice';
                 const marks = box.querySelector('.q-marks-input')?.value || 1.0;
                 const section = box.querySelector(`input[name="questions[${qNum}][section_title]"]`)?.value || '';
@@ -1412,6 +1603,7 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                     qObj.choice_b = box.querySelector(`input[name="questions[${qNum}][choice_b]"]`)?.value || '';
                     qObj.choice_c = box.querySelector(`input[name="questions[${qNum}][choice_c]"]`)?.value || '';
                     qObj.choice_d = box.querySelector(`input[name="questions[${qNum}][choice_d]"]`)?.value || '';
+                    qObj.choice_e = box.querySelector(`input[name="questions[${qNum}][choice_e]"]`)?.value || '';
                     qObj.correct = box.querySelector(`select[name="questions[${qNum}][correct_answer]"]`)?.value || '';
                 } else if (type === 'true_false') {
                     const checkedRadio = box.querySelector(`input[name="questions[${qNum}][correct_answer]"]:checked`);
@@ -1504,11 +1696,15 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                                 if (q.choice_b) currBox.querySelector(`input[name="questions[${questionCounter}][choice_b]"]`).value = q.choice_b;
                                 if (q.choice_c) currBox.querySelector(`input[name="questions[${questionCounter}][choice_c]"]`).value = q.choice_c;
                                 if (q.choice_d) currBox.querySelector(`input[name="questions[${questionCounter}][choice_d]"]`).value = q.choice_d;
+                                if (q.choice_e) currBox.querySelector(`input[name="questions[${questionCounter}][choice_e]"]`).value = q.choice_e;
                                 if (q.correct) currBox.querySelector(`select[name="questions[${questionCounter}][correct_answer]"]`).value = q.correct;
                             } else if (q.type === 'true_false') {
                                 const radio = currBox.querySelector(`input[name="questions[${questionCounter}][correct_answer]"][value="${q.correct}"]`);
                                 if (radio) radio.checked = true;
                             } else if (q.type === 'matching' && q.match_left) {
+                                while (currBox.querySelectorAll(`input[name="questions[${questionCounter}][match_left][]"]`).length < q.match_left.length) {
+                                    addMatchingRow(currBox.querySelector('.add-match-btn'), questionCounter);
+                                }
                                 const leftInputs = currBox.querySelectorAll(`input[name="questions[${questionCounter}][match_left][]"]`);
                                 const rightInputs = currBox.querySelectorAll(`input[name="questions[${questionCounter}][match_right][]"]`);
                                 q.match_left.forEach((lv, lidx) => {
@@ -1648,7 +1844,7 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                         <div class="q-actions">
                             <button type="button" class="btn btn-sm btn-outline" title="ወደ ላይ" onclick="moveQuestion(${questionCounter}, -1)">⬆️</button>
                             <button type="button" class="btn btn-sm btn-outline" title="ወደ ታች" onclick="moveQuestion(${questionCounter}, 1)">⬇️</button>
-                            <button type="button" class="btn btn-sm btn-danger" title="ሰርዝ" onclick="removeQuestion(${questionCounter})">🗑️</button>
+                            <button type="button" class="btn btn-sm btn-danger" title="ሰርዝ" onclick="removeQuestion(this, ${questionCounter})">🗑️</button>
                         </div>
                     </div>
                 </div>
@@ -1680,6 +1876,7 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                         <div class="option-item"><span class="option-letter">ለ.</span><input type="text" name="questions[${num}][choice_b]" class="form-control" placeholder="አማራጭ ለ" oninput="triggerAutoSave();"></div>
                         <div class="option-item"><span class="option-letter">ሐ.</span><input type="text" name="questions[${num}][choice_c]" class="form-control" placeholder="አማራጭ ሐ" oninput="triggerAutoSave();"></div>
                         <div class="option-item"><span class="option-letter">መ.</span><input type="text" name="questions[${num}][choice_d]" class="form-control" placeholder="አማራጭ መ" oninput="triggerAutoSave();"></div>
+                        <div class="option-item"><span class="option-letter">ሠ.</span><input type="text" name="questions[${num}][choice_e]" class="form-control" placeholder="አማራጭ ሠ (አማራጭ)" oninput="triggerAutoSave();"></div>
                     </div>
                     <div style="margin-top:10px; display:flex; align-items:center; gap:8px;">
                         <label style="font-size:0.85rem; font-weight:700; color:#1e3a8a;">ትክክለኛ መልስ፦</label>
@@ -1689,6 +1886,7 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                             <option value="ለ">ለ</option>
                             <option value="ሐ">ሐ</option>
                             <option value="መ">መ</option>
+                            <option value="ሠ">ሠ</option>
                         </select>
                     </div>
                 `;
@@ -1715,7 +1913,8 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
                 return `
                     <div style="margin-top:10px;">
                         <p style="margin:0 0 6px 0; font-size:0.85rem; font-weight:700; color:#1e3a8a;">የ 'ሀ' ረድፍ እና የ 'ለ' ረድፍ ማዛመጃዎች፦</p>
-                        ${rows}
+                        <div class="matching-rows">${rows}</div>
+                        <button type="button" class="btn btn-sm btn-outline add-match-btn" onclick="addMatchingRow(this, ${num})">➕ ጥንድ ጨምር</button>
                     </div>
                 `;
             } else if (type === 'workout') {
@@ -1742,6 +1941,21 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
             return '';
         }
 
+        function addMatchingRow(btn, num) {
+            const box = document.getElementById(`qbox_${num}`);
+            if (!box) return;
+            const container = box.querySelector('.matching-rows') || btn.parentElement;
+            const count = container.querySelectorAll('input[name$="[match_left][]"]').length;
+            if (count >= 10) return;
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex; gap:10px; margin-bottom:6px; align-items:center;';
+            row.innerHTML = `<span style="font-weight:800; width:20px;">${count + 1}.</span>
+                <input type="text" name="questions[${num}][match_left][]" class="form-control" placeholder="ረድፍ 'ሀ' ንጥል" oninput="triggerAutoSave();">
+                <span style="font-weight:800;">⇄</span>
+                <input type="text" name="questions[${num}][match_right][]" class="form-control" placeholder="ረድፍ 'ለ' ንጥል" oninput="triggerAutoSave();">`;
+            container.appendChild(row);
+        }
+
         function changeQuestionType(num, newType) {
             const container = document.getElementById(`q_type_container_${num}`);
             if (container) {
@@ -1749,9 +1963,9 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
             }
         }
 
-        function removeQuestion(num) {
+        function removeQuestion(btn, num) {
             const box = document.getElementById(`qbox_${num}`);
-            if (box && confirm('ይህ ጥያቄ ይሰረዝ?')) {
+            if (box && armThen(btn, 'ጥያቄው ይሰረዝ? እንደገና ይጫኑ')) {
                 box.remove();
                 renumberQuestions();
                 updateLiveStats();
@@ -1774,22 +1988,59 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
         function renumberQuestions() {
             const boxes = document.querySelectorAll('.question-box');
             boxes.forEach((box, idx) => {
+                const newNum = idx + 1;
+                const oldNum = parseInt((box.id || '').replace('qbox_', ''), 10);
                 const badge = box.querySelector('.q-badge');
-                if (badge) badge.innerText = `ጥያቄ ${idx + 1}`;
+                if (badge) badge.innerText = `ጥያቄ ${newNum}`;
+                if (!oldNum || oldNum === newNum) return;
+                // Rewrite every reference to the old number so autosave and
+                // form submission keep each question's own fields together.
+                box.id = `qbox_${newNum}`;
+                box.querySelectorAll('[name]').forEach(el => {
+                    el.name = el.name.replace(`questions[${oldNum}]`, `questions[${newNum}]`);
+                });
+                box.querySelectorAll('[id]').forEach(el => {
+                    el.id = el.id.replace(`_${oldNum}`, `_${newNum}`);
+                });
+                box.querySelectorAll('[onclick]').forEach(el => {
+                    el.setAttribute('onclick', el.getAttribute('onclick')
+                        .replace(`removeQuestion(this, ${oldNum})`, `removeQuestion(this, ${newNum})`)
+                        .replace(`moveQuestion(${oldNum},`, `moveQuestion(${newNum},`)
+                        .replace(`changeQuestionType(${oldNum},`, `changeQuestionType(${newNum},`)
+                        .replace(`addMatchingRow(this, ${oldNum})`, `addMatchingRow(this, ${newNum})`));
+                });
+                box.querySelectorAll('[onchange]').forEach(el => {
+                    el.setAttribute('onchange', el.getAttribute('onchange')
+                        .replace(`changeQuestionType(${oldNum},`, `changeQuestionType(${newNum},`));
+                });
             });
+            questionCounter = boxes.length;
             updateLiveStats();
         }
 
-        function submitExamForm(act) {
+        function submitExamForm(act, btn) {
             const actInput = document.getElementById('formAction');
             if (actInput) actInput.value = act;
 
             const form = document.getElementById('examForm');
             if (act === 'submit_to_admin') {
-                if (confirm('እርግጠኛ ነዎት ይህ ፈተና ተጠናቆ ለትምህርት ክፍል እንዲላክ ይፈልጋሉ?')) {
-                    localStorage.removeItem(AUTOSAVE_STORAGE_KEY);
-                    form.submit();
+                // Two-tap confirm (native confirm() dialogs are auto-cancelled
+                // by automated browsers and easy to mis-tap): first tap arms
+                // the button with the question, second tap sends the exam.
+                if (btn && btn.dataset.armed !== '1') {
+                    btn.dataset.armed = '1';
+                    if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+                    btn.innerHTML = 'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+                    btn.classList.add('two-tap-armed');
+                    setTimeout(function() {
+                        btn.dataset.armed = '0';
+                        btn.innerHTML = btn.dataset.origHtml;
+                        btn.classList.remove('two-tap-armed');
+                    }, 5000);
+                    return;
                 }
+                localStorage.removeItem(AUTOSAVE_STORAGE_KEY);
+                form.submit();
             } else {
                 localStorage.removeItem(AUTOSAVE_STORAGE_KEY);
                 form.submit();
@@ -1815,5 +2066,36 @@ $page_title = "የፈተና ዝግጅትና መላኪያ ማዕከል";
             }
         });
     </script>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+// Two-tap confirm: first tap arms the button with the question, second tap
+// (within 5 seconds) executes, then it auto-disarms. Replaces native
+// confirm() dialogs, which automated browsers auto-cancel.
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>

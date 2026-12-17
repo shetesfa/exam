@@ -3,6 +3,11 @@
  * scratch/test_integration_all.php
  * Integration test suite for pre-launch audit verification.
  */
+// CLI only: this script writes test rows; never run it from the web.
+if (php_sapi_name() !== 'cli') {
+    http_response_code(403);
+    exit('CLI only');
+}
 require_once __DIR__ . '/../db.php';
 
 $totalTests = 0;

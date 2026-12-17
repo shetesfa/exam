@@ -943,7 +943,7 @@ $nav_active = 'class_locks';
                 <div class="method-desc">
                     በአንድ ጊዜ ሁሉንም መምህራን እና ክፍሎች ይቍለፉ ወይም ይክፈቱ።
                 </div>
-                <form method="POST" class="method-form" onsubmit="return confirm('እርግጠኛ ነዎት? ይህ ሁሉንም ምደባዎች ይቀይራል!')">
+                <form method="POST" class="method-form" onsubmit="return twoTapConfirm(this)" data-arm-text="ሁሉንም ምደባዎች ይቀይራል! እንደገና ይጫኑ">
                     <?php echo csrfField(); ?>
                     <div class="btn-group">
                         <button type="submit" name="lock_all" value="lock" class="btn btn-lock">
@@ -1045,7 +1045,8 @@ $nav_active = 'class_locks';
                         confirmMessage = `ሁሉንም ምደባዎች ${actionText} እርግጠኛ ነዎት?`;
                     }
                     
-                    if(!confirm(confirmMessage)) {
+                    this.dataset.armText = confirmMessage + ' እንደገና ይጫኑ';
+                    if(!twoTapConfirm(this)) {
                         e.preventDefault();
                         return;
                     }
@@ -1060,6 +1061,37 @@ $nav_active = 'class_locks';
             });
         });
     </script>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+// Two-tap confirm: first tap arms the button with the question, second tap
+// (within 5 seconds) executes, then it auto-disarms. Replaces native
+// confirm() dialogs, which automated browsers auto-cancel.
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>

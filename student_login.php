@@ -17,7 +17,7 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === 'search') {
     
     $search = isset($_GET['q']) ? trim($_GET['q']) : '';
     
-    if (mb_strlen($search) >= 1) {
+    if (mb_strlen($search) >= 3) {
         $searchTerm = '%' . $search . '%';
         $rows = dbFetchAll(
             $conn,
@@ -55,6 +55,9 @@ $is_ajax = (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HT
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $submitted_token = $_POST['csrf_token'] ?? '';
     $csrf_valid = verifyCsrfToken($submitted_token);
+    if (!$csrf_valid) {
+        $error = "የደህንነት ማረጋገጫ አልተሳካም! እባክዎ ገጹን አድሰው እንደገና ይሞክሩ።";
+    }
 
     $student_id = isset($_POST['student_id']) ? intval($_POST['student_id']) : 0;
     $pin = isset($_POST['pin']) ? trim($_POST['pin']) : '';
@@ -139,17 +142,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     } else {
                         // Wrong PIN
                         $attempts = ($student['login_attempts'] ?? 0) + 1;
-                        $max_attempts = 10;
-                        
+                        $max_attempts = 5;
+
                         if ($attempts >= $max_attempts) {
-                            $lock_time = date('Y-m-d H:i:s', strtotime('+5 minutes'));
+                            $lock_time = date('Y-m-d H:i:s', strtotime('+15 minutes'));
                             dbExecute(
                                 $conn,
                                 "UPDATE student_logins SET login_attempts = ?, locked_until = ? WHERE student_id = ?",
                                 "isi",
                                 [$attempts, $lock_time, $student_id]
                             );
-                            $error = "በጣም ብዙ ሙከራ! አካውንትዎ ለ5 ደቂቃ ተቆልፏል።";
+                            $error = "በጣም ብዙ ሙከራ! አካውንትዎ ለ15 ደቂቃ ተቆልፏል።";
                         } else {
                             dbExecute(
                                 $conn,
@@ -442,38 +445,63 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         let selectedStudentId = null;
         let searchTimeout;
 
+        function renderStudentResults(students) {
+            const resultsDiv = document.getElementById('searchResults');
+            resultsDiv.innerHTML = '';
+            if (!students.length) {
+                const empty = document.createElement('div');
+                empty.style.cssText = 'padding:15px; text-align:center; color:#999;';
+                empty.textContent = 'ምንም አልተገኘም - ትምህርት ክፍልን ያነጋግሩ';
+                resultsDiv.appendChild(empty);
+            } else {
+                students.forEach(student => {
+                    const item = document.createElement('div');
+                    item.className = 'result-item';
+                    const nameSpan = document.createElement('span');
+                    nameSpan.className = 'result-name';
+                    nameSpan.textContent = '👤 ' + student.name;
+                    const classSpan = document.createElement('span');
+                    classSpan.className = 'result-class';
+                    classSpan.textContent = '📚 ' + (student.class || '');
+                    item.appendChild(nameSpan);
+                    item.appendChild(classSpan);
+                    item.addEventListener('click', () => selectStudent(student.id, student.name, student.class || ''));
+                    resultsDiv.appendChild(item);
+                });
+            }
+            resultsDiv.classList.add('show');
+        }
+
         function searchStudents(query) {
             clearTimeout(searchTimeout);
-            
             const resultsDiv = document.getElementById('searchResults');
-            
-            if (query.length < 1) {
+            if (query.length < 3) {
                 resultsDiv.classList.remove('show');
                 resultsDiv.innerHTML = '';
                 return;
             }
-            
-            searchTimeout = setTimeout(() => {
-                fetch(`student_login.php?ajax=search&q=${encodeURIComponent(query)}`)
-                    .then(response => response.json())
-                    .then(students => {
-                        if (students.length > 0) {
-                            let html = '';
-                            students.forEach((student, index) => {
-                                html += `
-                                    <div class="result-item" onclick="selectStudent(${student.id}, '${escapeHtml(student.name)}', '${escapeHtml(student.class)}')">
-                                        <span class="result-name">👤 ${escapeHtml(student.name)}</span>
-                                        <span class="result-class">📚 ${escapeHtml(student.class)}</span>
-                                    </div>
-                                `;
-                            });
-                            resultsDiv.innerHTML = html;
-                            resultsDiv.classList.add('show');
-                        } else {
-                            resultsDiv.innerHTML = '<div style="padding:15px; text-align:center; color:#999;">ምንም አልተገኘም - ትምህርት ክፍልን ያነጋግሩ</div>';
-                            resultsDiv.classList.add('show');
-                        }
-                    });
+            searchTimeout = setTimeout(async () => {
+                try {
+                    const controller = new AbortController();
+                    const t = setTimeout(() => controller.abort(), 2500);
+                    const res = await fetch(`student_login.php?ajax=search&q=${encodeURIComponent(query)}`, { signal: controller.signal });
+                    clearTimeout(t);
+                    if (!res.ok) throw new Error('search failed');
+                    const students = await res.json();
+                    renderStudentResults(Array.isArray(students) ? students : []);
+                } catch (_) {
+                    // Offline fallback: search the on-device student cache
+                    try {
+                        const allStudents = await OfflineDB.getAllStudents();
+                        const filtered = allStudents
+                            .filter(st => st.name && st.name.toLowerCase().includes(query.toLowerCase()))
+                            .slice(0, 15)
+                            .map(st => ({ id: st.id, name: st.name, class: st.class_name || ('ክፍል ' + (st.class_id || '')) }));
+                        renderStudentResults(filtered);
+                    } catch (__) {
+                        renderStudentResults([]);
+                    }
+                }
             }, 300);
         }
 
@@ -542,62 +570,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     <script>
         // (offline-db.js, sync-manager.js and SW already registered by pwa_head.php)
 
-        // Offline-aware search handler
-        searchStudents = async function(query) {
-            try {
-                // First try live server search (works on XAMPP localhost/LAN even without internet)
-                const controller = new AbortController();
-                const t = setTimeout(() => controller.abort(), 1500);
-                const res = await fetch('student_live_search.php?q=' + encodeURIComponent(query), { signal: controller.signal });
-                clearTimeout(t);
-                if (res.ok) {
-                    const data = await res.json();
-                    const resultsDiv = document.getElementById('searchResults');
-                    if (data && data.length > 0) {
-                        let html = '';
-                        data.forEach(s => {
-                            html += `
-                                <div class="result-item" onclick="selectStudent(${s.id}, '${escapeHtml(s.name)}', '${s.class_name || ''}')">
-                                    <div class="name">${escapeHtml(s.name)}</div>
-                                    <div class="class-badge">${escapeHtml(s.class_name || '')}</div>
-                                </div>
-                            `;
-                        });
-                        resultsDiv.innerHTML = html;
-                        resultsDiv.classList.add('show');
-                        return;
-                    } else {
-                        resultsDiv.innerHTML = '<div class="no-results">ተማሪ አልተገኘም</div>';
-                        resultsDiv.classList.add('show');
-                        return;
-                    }
-                }
-            } catch (_) {
-                // If server is unreachable, fall back to offline IndexedDB
-            }
-
-            // Offline search directly from IndexedDB
-            const allStudents = await OfflineDB.getAllStudents();
-            const filtered = allStudents.filter(s => s.name && s.name.toLowerCase().includes(query.toLowerCase()));
-            const resultsDiv = document.getElementById('searchResults');
-            if (filtered.length > 0) {
-                let html = '';
-                filtered.slice(0, 15).forEach(s => {
-                    html += `
-                        <div class="result-item" onclick="selectStudent(${s.id}, '${escapeHtml(s.name)}', '${s.class_id || ''}')">
-                            <div class="name">${escapeHtml(s.name)}</div>
-                            <div class="class-badge">ክፍል ${s.class_id || ''}</div>
-                        </div>
-                    `;
-                });
-                resultsDiv.innerHTML = html;
-                resultsDiv.classList.add('show');
-            } else {
-                resultsDiv.innerHTML = '<div class="no-results">ተማሪ አልተገኘም</div>';
-                resultsDiv.classList.add('show');
-            }
-        };
-
         // Fast Instant AJAX Student Login & Seamless Offline Fallback
         const studentLoginForm = document.getElementById('loginForm');
         const loginBtn = document.querySelector('.btn-login');
@@ -628,7 +600,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                             if (loginBtn) loginBtn.innerText = 'ተሳክቷል! በማስገባት ላይ... ✓';
                             if (typeof OfflineDB !== 'undefined' && data.student) {
                                 try {
-                                    await OfflineDB.saveAuth(data.student, 'student_token_' + data.student.id, null);
+                                    await OfflineDB.saveAuth(data.student, 'student_token_' + data.student.id, new Date(Date.now() + 30*86400000).toISOString(), pin);
                                 } catch (_) {}
                             }
                             window.location.href = data.redirect;

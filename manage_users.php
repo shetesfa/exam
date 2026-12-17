@@ -4,6 +4,11 @@ requireAdmin();
 
 $message = '';
 $error = '';
+// Post/Redirect/Get: a refresh after adding must not re-submit the form
+// (duplicate students/teachers). The result message travels in the session.
+if (!empty($_SESSION['flash_message'])) { $message = $_SESSION['flash_message']; unset($_SESSION['flash_message']); }
+if (!empty($_SESSION['flash_error'])) { $error = $_SESSION['flash_error']; unset($_SESSION['flash_error']); }
+
 
 // Handle Add User
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -15,7 +20,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $username = trim($_POST['username'] ?? '');
             $phone = trim($_POST['phone'] ?? '');
             $role = trim($_POST['role'] ?? 'teacher');
-            $password = hashPassword('123');
+            $one_time_password = generateOneTimePassword();
+            $password = hashPassword($one_time_password);
             
             if (!in_array($role, ['admin', 'teacher', 'attendance_submitter'])) {
                 $role = 'teacher';
@@ -34,7 +40,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         [$name, $username, $phone, $role, $password]
                     );
                     if ($saved) {
-                        $message = "ተጠቃሚ በትክክል ተመዝግቧል! የይለፍ ቃል: 123";
+                        $message = "ተጠቃሚ በትክክል ተመዝግቧል! የአንድ ጊዜ የይለፍ ቃል: $one_time_password (ለተጠቃሚው ይስጡት — በመጀመሪያ መግቢያ ይቀይራል)";
                     } else {
                         $error = "ስህተት ተከስቷል!";
                     }
@@ -92,7 +98,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif ($active_marks && $active_marks['cnt'] > 0) {
                     $error = "ይህ ተጠቃሚ ምልክቶች አስገብቷል! ሊሰረዝ አይችልም። (User has entered marks data!)";
                 } else {
-                    $deleted = dbExecute($conn, "DELETE FROM users WHERE id = ?", "i", [$user_id]);
+                    $att_cnt = dbFetchOne($conn, "SELECT COUNT(*) as cnt FROM attendance_records WHERE teacher_id = ? OR marked_by = ?", "ii", [$user_id, $user_id]);
+                    if (intval($att_cnt['cnt'] ?? 0) > 0) {
+                        $error = "ይህ ተጠቃሚ የመገኘት መዝገቦች አሉት! ሊሰረዝ አይችልም።";
+                        $deleted = false;
+                    } else {
+                        mysqli_begin_transaction($conn);
+                        $ok = dbExecute($conn, "DELETE FROM notification_targets WHERE user_id = ?", "i", [$user_id]) !== false
+                            && dbExecute($conn, "DELETE FROM auth_tokens WHERE user_id = ?", "i", [$user_id]) !== false
+                            && dbExecute($conn, "UPDATE attendance_days SET created_by = ? WHERE created_by = ?", "ii", [intval($_SESSION['user_id']), $user_id]) !== false
+                            && dbExecute($conn, "UPDATE calendar_events SET created_by = ? WHERE created_by = ?", "ii", [intval($_SESSION['user_id']), $user_id]) !== false;
+                        $deleted = false;
+                        if ($ok) {
+                            $del_stmt = mysqli_prepare($conn, "DELETE FROM users WHERE id = ?");
+                            if ($del_stmt) {
+                                mysqli_stmt_bind_param($del_stmt, "i", $user_id);
+                                $deleted = mysqli_stmt_execute($del_stmt) && mysqli_stmt_affected_rows($del_stmt) === 1;
+                                mysqli_stmt_close($del_stmt);
+                            }
+                        }
+                        if ($deleted) { mysqli_commit($conn); } else { mysqli_rollback($conn); }
+                    }
                     if ($deleted) {
                         auditLog($conn, 'user_deleted', 'users', $user_id, null);
                         $message = "ተጠቃሚ ተሰርዟል!";
@@ -105,8 +131,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         
         if (isset($_POST['reset_password'])) {
             $user_id = intval($_POST['user_id'] ?? 0);
-            $new_password = hashPassword('123');
-            
+            $one_time_password = generateOneTimePassword();
+            $new_password = hashPassword($one_time_password);
+
             if ($user_id > 0) {
                 $reset = dbExecute(
                     $conn,
@@ -115,13 +142,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     [$new_password, $user_id]
                 );
                 if ($reset) {
-                    $message = "የይለፍ ቃል ወደ 123 ተመልሷል!";
+                    $message = "የይለፍ ቃል ተቀይሯል! የአንድ ጊዜ የይለፍ ቃል: $one_time_password (ለተጠቃሚው ይስጡት — በመጀመሪያ መግቢያ ይቀይራል)";
                 } else {
                     $error = "ስህተት ተከስቷል!";
                 }
             }
         }
     }
+}
+
+
+// PRG redirect after POST (see flash read above)
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($message !== '' || $error !== '')) {
+    if ($message !== '') $_SESSION['flash_message'] = $message;
+    if ($error !== '') $_SESSION['flash_error'] = $error;
+    $qs = !empty($_GET) ? ('?' . http_build_query($_GET)) : '';
+    header("Location: " . basename((string)($_SERVER['PHP_SELF'] ?? '')) . $qs);
+    exit();
 }
 
 // Get all users
@@ -887,7 +924,7 @@ $nav_active = 'manage_users';
                     </div>
                 </div>
                 <button type="submit" name="add_user" class="btn-primary-action">
-                    ➕ ተጠቃሚ መዝግብ (ነባሪ የይለፍ ቃል: 123)
+                    ➕ ተጠቃሚ መዝግብ (የአንድ ጊዜ የይለፍ ቃል ይፈጠራል)
                 </button>
             </form>
         </div>
@@ -968,16 +1005,16 @@ $nav_active = 'manage_users';
                                         ✏️ አርትዕ
                                     </button>
                                     
-                                    <form method="POST" style="display:inline;" onsubmit="return confirm('የ[<?php echo htmlspecialchars(addslashes($u['name']), ENT_QUOTES); ?>] የይለፍ ቃል ወደ 123 መመለስ እርግጠኛ ነዎት?')">
+                                    <form method="POST" style="display:inline;" onsubmit="return twoTapConfirm(this)" data-arm-text="<?php echo htmlspecialchars('የ[' . $u['name'] . '] ይለፍ ቃል ይታደስ? እንደገና ይጫኑ', ENT_QUOTES, 'UTF-8'); ?>">
                                         <?php echo csrfField(); ?>
                                         <input type="hidden" name="user_id" value="<?php echo $u['id']; ?>">
-                                        <button type="submit" name="reset_password" class="btn-u-reset" title="የይለፍ ቃል ወደ 123 መልስ">
-                                            🔄 123
+                                        <button type="submit" name="reset_password" class="btn-u-reset" title="የአንድ ጊዜ የይለፍ ቃል ፍጠር">
+                                            🔄 አድስ
                                         </button>
                                     </form>
 
                                     <?php if (!$isSelf): ?>
-                                    <form method="POST" style="display:inline;" onsubmit="return confirm('ተጠቃሚ [<?php echo htmlspecialchars(addslashes($u['name']), ENT_QUOTES); ?>] መሰረዝ እርግጠኛ ነዎት?')">
+                                    <form method="POST" style="display:inline;" onsubmit="return twoTapConfirm(this)" data-arm-text="<?php echo htmlspecialchars('ተጠቃሚ [' . $u['name'] . '] ይሰረዝ? እንደገና ይጫኑ', ENT_QUOTES, 'UTF-8'); ?>">
                                         <?php echo csrfField(); ?>
                                         <input type="hidden" name="user_id" value="<?php echo $u['id']; ?>">
                                         <button type="submit" name="delete_user" class="btn-u-del" title="ተጠቃሚ ሰርዝ">
@@ -1073,6 +1110,34 @@ $nav_active = 'manage_users';
             }
         }
     </script>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>

@@ -170,7 +170,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['fix_duplicates'])) {
         <div class="message error">⚠️ <?php echo $error; ?></div>
         <?php endif; ?>
 
-        <form method="POST" onsubmit="return confirm('እርግጠኛ ነዎት? ይህ ክዋኔ ሊቀለበስ አይችልም!')">
+        <form method="POST" onsubmit="return twoTapConfirm(this)" data-arm-text="ይህ ክዋኔ ሊቀለበስ አይችልም! እንደገና ይጫኑ">
             <?php echo csrfField(); ?>
             <button type="submit" name="fix_duplicates" class="btn btn-fix">
                 🧹 አሁን አስተካክል / Fix Now
@@ -181,6 +181,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['fix_duplicates'])) {
             ← ወደ ደረጃ ሰንጠረዥ
         </a>
     </div>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+// Two-tap confirm: first tap arms the button with the question, second tap
+// (within 5 seconds) executes, then it auto-disarms. Replaces native
+// confirm() dialogs, which automated browsers auto-cancel.
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>

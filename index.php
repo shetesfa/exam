@@ -43,7 +43,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     break;
                 }
             }
-            if (!$matched_user) $matched_user = $users[0];
+            if (!$matched_user) {
+                // Several accounts share this display name: never guess.
+                $error = "ይህ ስም ለብዙ አካውንቶች ተመዝግቧል! እባክዎ የተጠቃሚ ስምዎን (username) ይጠቀሙ።";
+            }
+        }
+
+        if ($matched_user) {
+            // Deactivated accounts cannot log in
+            if (($matched_user['status'] ?? 'active') !== 'active') {
+                $error = "አካውንትዎ አልነቃም! እባክዎ ትምህርት ክፍልን ያነጋግሩ።";
+                $matched_user = null;
+            }
         }
 
         if ($matched_user) {
@@ -83,7 +94,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     }
 
                     $redirect = 'dashboard_teacher.php';
-                    if ($matched_user['first_login'] == 1 && $matched_user['role'] !== 'admin') {
+                    if ($matched_user['first_login'] == 1) {
                         $redirect = 'change_password.php';
                     } elseif ($matched_user['role'] === 'admin') {
                         $redirect = 'dashboard_admin.php';
@@ -600,7 +611,7 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'student_logout') {
                         // Cache in IndexedDB for seamless offline usage in background
                         if (typeof OfflineDB !== 'undefined' && data.token && data.user) {
                             try {
-                                await OfflineDB.saveAuth(data.user, data.token, null, password);
+                                await OfflineDB.saveAuth(data.user, data.token, data.expires_at || new Date(Date.now() + 30*86400000).toISOString(), password);
                             } catch (_) {}
                         }
                         

@@ -86,7 +86,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ['users' => $recipients],
                     $priority === 'urgent' ? 'high' : $priority,
                     null,
-                    'calendar.php'
+                    'calendar_view.php'
                 );
             }
 
@@ -106,7 +106,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ['users' => $teacherIds],
                     'high',
                     null,
-                    'calendar.php'
+                    'calendar_view.php'
                 );
             }
             $message = "የ2019 ዓ.ም ኦፊሴላዊ የትምህርት ካላንደር ሁነቶች ({$cnt}) በትክክል ተመዝግበዋል!";
@@ -197,7 +197,7 @@ input, select, textarea { width:100%; padding:9px; border:1px solid #ddd; border
                     ከኦፊሴላዊው ሰነድ የተወሰዱ ዋና ዋና ሁነቶች (የትምህርት መጀመሪያ፣ 1ኛ/2ኛ ወር ማጠቃለያ፣ የካቲት 14 ማጠቃለያ ፈተና) በአንድ ቁልፍ ማስገባት ይችላሉ።
                 </p>
             </div>
-            <form method="POST" onsubmit="return confirm('የ2019 ዓ.ም ኦፊሴላዊ የትምህርት ካላንደር ሁነቶችን ማስገባት ይፈልጋሉ?')">
+            <form method="POST" onsubmit="return twoTapConfirm(this)" data-arm-text="ካላንደሩ ይገባ? እንደገና ይጫኑ">
                 <?php echo csrfField(); ?>
                 <button type="submit" name="seed_official_2019" class="btn" style="background:#8B4513; color:white; padding:10px 20px; font-weight:700;">
                     📥 የ2019 ዓ.ም ካላንደር አስገባ
@@ -295,7 +295,7 @@ input, select, textarea { width:100%; padding:9px; border:1px solid #ddd; border
                 <?php if ($e['description']): ?><div style="font-size:13px; color:#777;"><?php echo htmlspecialchars($e['description']); ?></div><?php endif; ?>
             </div>
             <span class="badge"><?php echo htmlspecialchars($targetLabel); ?></span>
-            <form method="POST" onsubmit="return confirm('ይህን ክስተት መሰረዝ እርግጠኛ ነዎት?')" style="display:inline;">
+            <form method="POST" onsubmit="return twoTapConfirm(this)" data-arm-text="ክስተቱ ይሰረዝ? እንደገና ይጫኑ" style="display:inline;">
                 <?php echo csrfField(); ?>
                 <input type="hidden" name="event_id" value="<?php echo $e['id']; ?>">
                 <button type="submit" name="delete_event" class="del-btn">🗑️</button>
@@ -311,6 +311,37 @@ function toggleScope() {
     document.getElementById('pick-grade').style.display = scope === 'GRADE' ? 'block' : 'none';
     document.getElementById('pick-class').style.display = scope === 'CLASS' ? 'block' : 'none';
 }
+</script>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+// Two-tap confirm: first tap arms the button with the question, second tap
+// (within 5 seconds) executes, then it auto-disarms. Replaces native
+// confirm() dialogs, which automated browsers auto-cancel.
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
 </script>
 </body>
 </html>

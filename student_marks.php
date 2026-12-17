@@ -1,11 +1,6 @@
 <?php
 require_once 'db.php';
-requireLogin();
-
-if (!isTeacher()) {
-    header("Location: index.php");
-    exit();
-}
+requireTeacher();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_marks'])) {
     if (!verifyCsrfToken($_POST['csrf_token'] ?? '')) {
@@ -94,22 +89,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_marks'])) {
             $final = min(max($raw_final, 0), $max_final);
             $total = $assignment + $participation + $attendance + $mid + $final;
             
-            $saved = dbExecute(
+            // One marks row per (teacher, student, semester): update by id
+            // so a class change moves the row instead of duplicating it.
+            $existing_mark = dbFetchOne(
                 $conn,
-                "INSERT INTO marks (student_id, class_id, teacher_id, semester_id, assignment, participation, attendance, mid, final, total, last_updated)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
-                 ON DUPLICATE KEY UPDATE 
-                    assignment = VALUES(assignment),
-                    participation = VALUES(participation),
-                    attendance = VALUES(attendance),
-                    mid = VALUES(mid),
-                    final = VALUES(final),
-                    total = VALUES(total),
-                    teacher_id = VALUES(teacher_id),
-                    last_updated = NOW()",
-                "iiiidddddd",
-                [$student_id, $class_id, $teacher_id, $semester_id, $assignment, $participation, $attendance, $mid, $final, $total]
+                "SELECT id FROM marks WHERE student_id = ? AND semester_id = ? AND teacher_id = ?",
+                "iii",
+                [$student_id, $semester_id, $teacher_id]
             );
+            if ($existing_mark) {
+                $saved = dbExecute(
+                    $conn,
+                    "UPDATE marks SET class_id = ?, assignment = ?, participation = ?, attendance = ?, mid = ?, final = ?, total = ?, last_updated = NOW() WHERE id = ?",
+                    "iddddddi",
+                    [$class_id, $assignment, $participation, $attendance, $mid, $final, $total, intval($existing_mark['id'])]
+                );
+            } else {
+                $saved = dbExecute(
+                    $conn,
+                    "INSERT INTO marks (student_id, class_id, teacher_id, semester_id, assignment, participation, attendance, mid, final, total, last_updated)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())",
+                    "iiiidddddd",
+                    [$student_id, $class_id, $teacher_id, $semester_id, $assignment, $participation, $attendance, $mid, $final, $total]
+                );
+            }
             
             if ($saved) {
                 $success_count++;

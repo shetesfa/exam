@@ -4,6 +4,11 @@ requireAdmin();
 
 $message = '';
 $error = '';
+// Post/Redirect/Get: a refresh after adding must not re-submit the form
+// (duplicate students/teachers). The result message travels in the session.
+if (!empty($_SESSION['flash_message'])) { $message = $_SESSION['flash_message']; unset($_SESSION['flash_message']); }
+if (!empty($_SESSION['flash_error'])) { $error = $_SESSION['flash_error']; unset($_SESSION['flash_error']); }
+
 
 // Handle Add/Edit/Delete/Reset PIN
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -23,11 +28,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $new_student_id = mysqli_insert_id($conn);
                         mysqli_stmt_close($stmt);
                         
-                        // Default PIN
-                        $default_pin = '123';
-                        if (!empty($parent_phone) && strlen($parent_phone) >= 4) {
-                            $default_pin = substr($parent_phone, -4);
-                        }
+                        // Random one-time PIN (shown once below; the student
+                        // must change it on first portal login)
+                        $default_pin = generateStudentPin();
                         $hashed_pin = password_hash($default_pin, PASSWORD_DEFAULT);
                         
                         dbExecute(
@@ -39,9 +42,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             [$new_student_id, $hashed_pin]
                         );
                         
-                        $message = "ተማሪው በትክክል ተመዝግቧል! የመግቢያ ፒን: $default_pin";
+                        $message = "ተማሪው በትክክል ተመዝግቧል! የአንድ ጊዜ ፒን: $default_pin (ለተማሪው ይስጡት — በመጀመሪያ መግቢያ ይቀይራል)";
                     } else {
-                        $error = "ስህተት ተከስቷል! " . mysqli_stmt_error($stmt);
+                        error_log('Student insert failed: ' . mysqli_stmt_error($stmt));
+                        $error = "ስህተት ተከስቷል! እባክዎ እንደገና ይሞክሩ።";
                         mysqli_stmt_close($stmt);
                     }
                 }
@@ -68,6 +72,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     $error = "ስህተት ተከስቷል!";
                 }
+            } else {
+                $error = "እባክዎ የተማሪውን ስም እና ክፍል በትክክል ያስገቡ!";
             }
         }
         
@@ -92,7 +98,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (isset($_POST['reset_student_pin'])) {
             $student_id = intval($_POST['student_id'] ?? 0);
             if ($student_id > 0) {
-                $new_pin = '123';
+                $new_pin = generateStudentPin();
                 $hashed_pin = password_hash($new_pin, PASSWORD_DEFAULT);
                 
                 $reset = dbExecute(
@@ -107,7 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($reset) {
                     $student_name_row = dbFetchOne($conn, "SELECT name FROM students WHERE id = ?", "i", [$student_id]);
                     $student_name = $student_name_row ? $student_name_row['name'] : 'ተማሪ';
-                    $message = "የ{$student_name} ፒን ወደ 123 ተመልሷል!";
+                    $message = "የ{$student_name} አዲስ የአንድ ጊዜ ፒን: $new_pin (ለተማሪው ይስጡት — በመጀመሪያ መግቢያ ይቀይራል)";
                 } else {
                     $error = "ስህተት ተከስቷል!";
                 }
@@ -133,8 +139,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+
+// PRG redirect after POST (see flash read above)
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($message !== '' || $error !== '')) {
+    if ($message !== '') $_SESSION['flash_message'] = $message;
+    if ($error !== '') $_SESSION['flash_error'] = $error;
+    $qs = !empty($_GET) ? ('?' . http_build_query($_GET)) : '';
+    header("Location: " . basename((string)($_SERVER['PHP_SELF'] ?? '')) . $qs);
+    exit();
+}
+
 // Get all classes
-$classes = mysqli_query($conn, "SELECT * FROM classes ORDER BY id ASC");
+$classes = mysqli_query($conn, "SELECT * FROM classes ORDER BY id ASC"); if (!$classes) { $classes = mysqli_query($conn, "SELECT 1 AS id WHERE 0"); }
 
 // Filters
 $search_filter = isset($_GET['search']) ? trim($_GET['search']) : '';
@@ -1287,22 +1303,22 @@ $nav_active = 'manage_students';
                             </td>
                             <td>
                                 <div class="actions-group">
-                                    <button onclick="editStudent(<?php echo $st['id']; ?>, '<?php echo htmlspecialchars(addslashes($st['name']), ENT_QUOTES); ?>', <?php echo $st['class_id']; ?>, '<?php echo htmlspecialchars(addslashes($st['parent_phone'] ?? ''), ENT_QUOTES); ?>')" 
+                                    <button onclick="editStudent(<?php echo $st['id']; ?>, <?php echo htmlspecialchars(json_encode((string)$st['name'], JSON_UNESCAPED_UNICODE), ENT_QUOTES); ?>, <?php echo $st['class_id']; ?>, <?php echo htmlspecialchars(json_encode((string)($st['parent_phone'] ?? ''), JSON_UNESCAPED_UNICODE), ENT_QUOTES); ?>)"
                                             class="btn-st-edit">
                                         ✏️ አርትዕ
                                     </button>
                                     
                                     <form method="POST" style="display: inline;" 
-                                          onsubmit="return confirm('የ[<?php echo htmlspecialchars(addslashes($st['name']), ENT_QUOTES); ?>] ፒን ወደ 123 ማስጀመር እርግጠኛ ነዎት?')">
+                                          onsubmit="return twoTapConfirm(this)" data-arm-text="<?php echo htmlspecialchars('የ[' . $st['name'] . '] ፒን ይታደስ? እንደገና ይጫኑ', ENT_QUOTES, 'UTF-8'); ?>">
                                         <?php echo csrfField(); ?>
                                         <input type="hidden" name="student_id" value="<?php echo $st['id']; ?>">
-                                        <button type="submit" name="reset_student_pin" class="btn-st-reset" title="ፒን ወደ 123 መልስ">
+                                        <button type="submit" name="reset_student_pin" class="btn-st-reset" title="አዲስ የአንድ ጊዜ ፒን ፍጠር">
                                             🔄 ፒን
                                         </button>
                                     </form>
                                     
                                     <form method="POST" style="display: inline;" 
-                                          onsubmit="return confirm('ተማሪ [<?php echo htmlspecialchars(addslashes($st['name']), ENT_QUOTES); ?>] መሰረዝ እርግጠኛ ነዎት?')">
+                                          onsubmit="return twoTapConfirm(this)" data-arm-text="<?php echo htmlspecialchars('ተማሪ [' . $st['name'] . '] ይሰረዝ? እንደገና ይጫኑ', ENT_QUOTES, 'UTF-8'); ?>">
                                         <?php echo csrfField(); ?>
                                         <input type="hidden" name="student_id" value="<?php echo $st['id']; ?>">
                                         <button type="submit" name="delete_student" class="btn-st-del" title="ተማሪ ሰርዝ">
@@ -1424,6 +1440,28 @@ $nav_active = 'manage_students';
             }
         }
     </script>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+// Two-tap confirm: first tap arms the button with the question, second tap
+// (within 5 seconds) executes, then it auto-disarms. Replaces native
+// confirm() dialogs, which automated browsers auto-cancel.
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+</script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>

@@ -24,7 +24,7 @@ if ($role === 'teacher' && $userId > 0) {
 
 $class_ids_sql = !empty($my_class_ids) ? implode(',', array_map('intval', $my_class_ids)) : '0';
 
-if ($role === 'admin' || empty($my_class_ids)) {
+if ($role === 'admin') {
     $events = dbFetchAll(
         $conn,
         "SELECT id, title, description, event_type, event_date, ethiopian_year, ethiopian_month, ethiopian_day, priority, reminder_days_before

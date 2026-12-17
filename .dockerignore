@@ -9,3 +9,8 @@ exam-main/
 scratch/
 Dockerfile
 .dockerignore
+*.py
+telegraph_config.json
+master_telegraph_config.json
+user_original_telegraph.json
+file/

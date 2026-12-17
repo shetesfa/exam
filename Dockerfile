@@ -5,14 +5,15 @@ FROM php:8.2-apache
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpng-dev \
     libjpeg-dev \
+    libwebp-dev \
     libfreetype6-dev \
     libzip-dev \
     zip \
     unzip \
     ca-certificates \
     && update-ca-certificates \
-    && docker-php-ext-configure gd --with-freetype --with-jpeg \
-    && docker-php-ext-install -j$(nproc) mysqli pdo pdo_mysql gd zip opcache \
+    && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
+    && docker-php-ext-install -j$(nproc) mysqli pdo pdo_mysql gd zip opcache curl \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Configure Apache
@@ -35,6 +36,9 @@ RUN { \
     echo 'opcache.memory_consumption = 128'; \
     echo 'opcache.max_accelerated_files = 10000'; \
     echo 'opcache.revalidate_freq = 2'; \
+    echo 'display_errors = Off'; \
+    echo 'log_errors = On'; \
+    echo 'expose_php = Off'; \
 } > /usr/local/etc/php/conf.d/production.ini
 
 # Copy project files
@@ -49,4 +53,5 @@ RUN mkdir -p /var/www/html/uploads /var/www/html/backups /var/www/html/scratch \
 
 EXPOSE 80
 
-CMD ["apache2-foreground"]
+# Render injects $PORT; Apache must listen on it
+CMD ["sh", "-c", "sed -i \"s/^Listen 80/Listen ${PORT:-80}/\" /etc/apache2/ports.conf && sed -i \"s/<VirtualHost \*:80>/<VirtualHost *:${PORT:-80}>/\" /etc/apache2/sites-available/000-default.conf && exec apache2-foreground"]

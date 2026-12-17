@@ -64,7 +64,8 @@ if ($action === 'subscribe') {
 
     if (!$stmt) {
         http_response_code(500);
-        echo json_encode(['success' => false, 'error' => mysqli_error($conn)]);
+        error_log('push_subscribe error: ' . mysqli_error($conn));
+        echo json_encode(['success' => false, 'error' => 'server_error']);
         exit();
     }
 
@@ -96,7 +97,7 @@ if ($action === 'test_push') {
     $res = WebPushService::sendToUser($conn, $userId, [
         'title' => 'አጸደ ትጉሃን የፈተሻ ማሳወቂያ',
         'body' => 'የስልክ ማሳወቂያዎ በትክክል እየሰራ ነው!',
-        'url' => '/exam/notifications.php'
+        'url' => BASE_URL . 'notifications.php'
     ]);
     echo json_encode(['success' => true, 'result' => $res]);
     exit();

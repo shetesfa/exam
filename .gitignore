@@ -10,7 +10,9 @@ node_modules/
 Thumbs.db
 .vscode/
 .idea/
-backups/
+backups/*
+!backups/.htaccess
+!backups/index.html
 exam-main/
 uploads/**
 !uploads/**/

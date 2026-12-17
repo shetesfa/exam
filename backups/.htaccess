@@ -1,0 +1,5 @@
+# Database backups must never be web-accessible. Downloads go through
+# backup_admin.php (admin session + CSRF) only.
+Require all denied
+Deny from all
+Options -Indexes

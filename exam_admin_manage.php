@@ -23,28 +23,38 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $exam_id = intval($_POST['exam_id'] ?? 0);
 
         if ($exam_id > 0) {
+            $exam_row = dbFetchOne($conn, "SELECT teacher_id, title, status FROM exams WHERE id = ?", "i", [$exam_id]);
+            $notify_teacher = function ($title, $body) use ($conn, $exam_row) {
+                if ($exam_row && !empty($exam_row['teacher_id'])) {
+                    createNotification($conn, $title, $body, ['user_id' => intval($exam_row['teacher_id'])], 'high', null, 'exam_author.php');
+                }
+            };
+
             if ($action === 'approve') {
-                dbExecute($conn, 
-                    "UPDATE exams SET status = 'approved', reviewed_by = ?, reviewed_at = NOW() WHERE id = ?", 
+                dbExecute($conn,
+                    "UPDATE exams SET status = 'approved', reviewed_by = ?, reviewed_at = NOW() WHERE id = ?",
                     "ii", [$admin_id, $exam_id]
                 );
+                $notify_teacher("✅ ፈተናዎ ጸድቋል", "ፈተናዎ ጸድቋል፦ " . ($exam_row['title'] ?? '') . " — አሁን ለህትመት ዝግጁ ነው።");
                 $message = "ፈተናው በተሳካ ሁኔታ ጸድቋል! አሁን ለህትመት ዝግጁ ነው። ✅";
             } elseif ($action === 'request_revision') {
                 $feedback = trim((string)($_POST['feedback'] ?? ''));
-                dbExecute($conn, 
-                    "UPDATE exams SET status = 'revision_requested', admin_feedback = ?, reviewed_by = ?, reviewed_at = NOW() WHERE id = ?", 
+                dbExecute($conn,
+                    "UPDATE exams SET status = 'revision_requested', admin_feedback = ?, reviewed_by = ?, reviewed_at = NOW() WHERE id = ?",
                     "sii", [$feedback, $admin_id, $exam_id]
                 );
+                $notify_teacher("⚠️ የፈተና ማስተካከያ ተጠይቋል", "ፈተናዎ ማስተካከያ ይፈልጋል፦ " . ($exam_row['title'] ?? '') . ($feedback !== '' ? " — ማስታወሻ፦ {$feedback}" : ""));
                 $message = "የማስተካከያ ጥያቄው ለመምህሩ ተልኳል! 💬";
             } elseif ($action === 'revert_draft') {
-                dbExecute($conn, 
-                    "UPDATE exams SET status = 'draft' WHERE id = ?", 
+                dbExecute($conn,
+                    "UPDATE exams SET status = 'draft' WHERE id = ?",
                     "i", [$exam_id]
                 );
                 $message = "ፈተናው ወደ ረቂቅነት ተመልሷል!";
             } elseif ($action === 'delete') {
                 dbExecute($conn, "DELETE FROM exam_questions WHERE exam_id = ?", "i", [$exam_id]);
                 dbExecute($conn, "DELETE FROM exams WHERE id = ?", "i", [$exam_id]);
+                $notify_teacher("🗑️ ፈተና ተሰርዟል", "ፈተናዎ በትምህርት ክፍል ተሰርዟል፦ " . ($exam_row['title'] ?? ''));
                 $message = "ፈተናው በተሳካ ሁኔታ ተሰርዟል!";
             }
         }
@@ -635,7 +645,7 @@ $page_title = "የትምህርት ክፍል የፈተና ግምገማና ማተ�
 
                                         <!-- Approve / Revision Actions -->
                                         <?php if ($ex['status'] !== 'approved'): ?>
-                                            <form method="POST" action="exam_admin_manage.php" style="display:inline;" onsubmit="return confirm('ይህ ፈተና ይጽደቅ?');">
+                                            <form method="POST" action="exam_admin_manage.php" style="display:inline;" onsubmit="return twoTapConfirm(this)" data-arm-text="ፈተናው ይጽደቅ? እንደገና ይጫኑ">
                                                 <input type="hidden" name="csrf_token" value="<?php echo $csrf_token; ?>">
                                                 <input type="hidden" name="exam_id" value="<?php echo $ex['id']; ?>">
                                                 <input type="hidden" name="action" value="approve">
@@ -644,11 +654,11 @@ $page_title = "የትምህርት ክፍል የፈተና ግምገማና ማተ�
                                                 </button>
                                             </form>
 
-                                            <button type="button" class="btn btn-sm btn-secondary" onclick="openRevisionModal(<?php echo $ex['id']; ?>, '<?php echo htmlspecialchars(addslashes((string)$ex['title'])); ?>')" title="ማስተካከያ ጠይቅ">
+                                            <button type="button" class="btn btn-sm btn-secondary" onclick="openRevisionModal(<?php echo $ex['id']; ?>, <?php echo htmlspecialchars(json_encode((string)$ex['title'], JSON_UNESCAPED_UNICODE), ENT_QUOTES); ?>)" title="ማስተካከያ ጠይቅ">
                                                 💬 ማስታወሻ
                                             </button>
                                         <?php else: ?>
-                                            <form method="POST" action="exam_admin_manage.php" style="display:inline;" onsubmit="return confirm('ይህ ፈተና ወደ ረቂቅነት ይመለስ?');">
+                                            <form method="POST" action="exam_admin_manage.php" style="display:inline;" onsubmit="return twoTapConfirm(this)" data-arm-text="ወደ ረቂቅ ይመለስ? እንደገና ይጫኑ">
                                                 <input type="hidden" name="csrf_token" value="<?php echo $csrf_token; ?>">
                                                 <input type="hidden" name="exam_id" value="<?php echo $ex['id']; ?>">
                                                 <input type="hidden" name="action" value="revert_draft">
@@ -659,7 +669,7 @@ $page_title = "የትምህርት ክፍል የፈተና ግምገማና ማተ�
                                         <?php endif; ?>
 
                                         <!-- Delete -->
-                                        <form method="POST" action="exam_admin_manage.php" style="display:inline;" onsubmit="return confirm('እርግጠኛ ነዎት ይህ ፈተና እና ሁሉም ጥያቄዎቹ ይሰረዙ?');">
+                                        <form method="POST" action="exam_admin_manage.php" style="display:inline;" onsubmit="return twoTapConfirm(this)" data-arm-text="ፈተናው ይሰረዝ? እንደገና ይጫኑ">
                                             <input type="hidden" name="csrf_token" value="<?php echo $csrf_token; ?>">
                                             <input type="hidden" name="exam_id" value="<?php echo $ex['id']; ?>">
                                             <input type="hidden" name="action" value="delete">
@@ -713,5 +723,27 @@ $page_title = "የትምህርት ክፍል የፈተና ግምገማና ማተ�
             document.getElementById('revisionModal').style.display = 'none';
         }
     </script>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+// Two-tap confirm: first tap arms the button with the question, second tap
+// (within 5 seconds) executes, then it auto-disarms. Replaces native
+// confirm() dialogs, which automated browsers auto-cancel.
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+</script>
 </body>
 </html>

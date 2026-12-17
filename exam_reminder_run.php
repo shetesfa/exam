@@ -76,8 +76,8 @@ function runExamReminders($conn) {
             WebPushService::sendToTarget($conn, $targets, [
                 'title' => '🔔 የፈተና ማስታወሻ: ' . $exam['title'],
                 'body' => $message,
-                'url' => '/exam/calendar_view.php',
-                'icon' => '/exam/images/icon.png'
+                'url' => BASE_URL . 'calendar_view.php',
+                'icon' => BASE_URL . 'images/icon.png'
             ]);
         }
 

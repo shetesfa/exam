@@ -8,6 +8,25 @@ require_once 'db.php';
 
 requireAdmin();
 
+// Destructive reseed (TRUNCATE + insert): require an explicit POST + CSRF
+// confirmation so a stray or crafted GET link can never wipe curriculum edits.
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !verifyCsrfToken($_POST['csrf_token'] ?? '')) {
+    ?>
+    <!DOCTYPE html>
+    <html lang="am"><head><meta charset="utf-8"><title>የሥርዓተ ትምህርት ማዋቀር</title></head>
+    <body style="font-family:sans-serif; max-width:560px; margin:40px auto; padding:20px;">
+        <h2>⚠️ የሥርዓተ ትምህርት (Curriculum) እንደገና ማዋቀር</h2>
+        <p>ይህ እርምጃ ያሉትን የሥርዓተ ትምህርት ርዕሶች <strong>ሁሉንም ሰርዞ</strong> ከመጽሐፍ ማውጫ እንደገና ይሞላል። በእጅ ያስተካከሏቸው ለውጦች ይጠፋሉ!</p>
+        <form method="POST">
+            <?php echo csrfField(); ?>
+            <button type="submit" style="background:#dc2626; color:#fff; border:none; padding:12px 22px; border-radius:8px; font-weight:bold; cursor:pointer;">አዎ፣ ሰርዞ እንደገና ሙላ</button>
+            <a href="manage_curriculum.php" style="margin-left:12px;">ተመለስ</a>
+        </form>
+    </body></html>
+    <?php
+    exit();
+}
+
 echo "=== Starting Full Curriculum Setup (Grades 1-6) ===\n";
 
 // 1. Ensure 'ግእዝ' is in subjects table

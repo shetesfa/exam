@@ -17,30 +17,17 @@ $classId = intval($_GET['class_id'] ?? 0);
 $gradeLevel = intval($_GET['grade_level'] ?? 0);
 $subjectRaw = trim($_GET['subject'] ?? '');
 
-// Map class_id to grade_level if grade_level not explicitly passed
+// Map class_id to grade_level via classes.grade_id -> grades.level_number
 if ($gradeLevel <= 0 && $classId > 0) {
-    // Direct mapping for default classes
-    $map = [7 => 1, 8 => 2, 9 => 3, 10 => 4, 11 => 5, 12 => 6];
-    if (isset($map[$classId])) {
-        $gradeLevel = $map[$classId];
+    $gRow = dbFetchOne($conn, "SELECT g.level_number FROM classes c JOIN grades g ON g.id = c.grade_id WHERE c.id = ?", "i", [$classId]);
+    if ($gRow && intval($gRow['level_number']) > 0) {
+        $gradeLevel = intval($gRow['level_number']);
     } else {
         $cRow = dbFetchOne($conn, "SELECT name FROM classes WHERE id = ?", "i", [$classId]);
         if ($cRow) {
             $cName = $cRow['name'];
-            if (preg_match('/10|11|12/u', $cName)) {
-                $gradeLevel = 0;
-            } elseif (preg_match('/1ኛ|፩ኛ|1\s*st/ui', $cName)) {
-                $gradeLevel = 1;
-            } elseif (preg_match('/2ኛ|፪ኛ|2\s*nd/ui', $cName)) {
-                $gradeLevel = 2;
-            } elseif (preg_match('/3ኛ|፫ኛ|3\s*rd/ui', $cName)) {
-                $gradeLevel = 3;
-            } elseif (preg_match('/4ኛ|፬ኛ|4\s*th/ui', $cName)) {
-                $gradeLevel = 4;
-            } elseif (preg_match('/5ኛ|፭ኛ|5\s*th/ui', $cName)) {
-                $gradeLevel = 5;
-            } elseif (preg_match('/6ኛ|፮ኛ|6\s*th/ui', $cName)) {
-                $gradeLevel = 6;
+            if (preg_match('/(\d{1,2})/u', $cName, $m)) {
+                $gradeLevel = intval($m[1]);
             }
         }
     }

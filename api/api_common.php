@@ -42,7 +42,7 @@ function auth_from_token($conn) {
             $conn,
             "SELECT * FROM auth_tokens WHERE token = ? AND revoked = 0 AND expires_at > NOW() LIMIT 1",
             "s",
-            [$token]
+            [hash('sha256', $token)]
         );
 
         if ($row) {
@@ -50,13 +50,11 @@ function auth_from_token($conn) {
             $role = $row['role'];
 
             if ($role === 'student') {
-                $q2 = "SELECT id, name, class_id FROM students WHERE id = $userId LIMIT 1";
+                $user = dbFetchOne($conn, "SELECT id, name, class_id FROM students WHERE id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1", "i", [$userId]);
             } else {
-                $q2 = "SELECT id, name, username, role FROM users WHERE id = $userId LIMIT 1";
+                $user = dbFetchOne($conn, "SELECT id, name, username, role FROM users WHERE id = ? AND status = 'active' LIMIT 1", "i", [$userId]);
             }
-            $res2 = mysqli_query($conn, $q2);
-            if ($res2 && mysqli_num_rows($res2) > 0) {
-                $user = mysqli_fetch_assoc($res2);
+            if ($user) {
                 $user['role'] = $role;
                 return $user;
             }
@@ -68,19 +66,17 @@ function auth_from_token($conn) {
         $userId = (int)($_SESSION['user_id'] ?? 0);
         $role = $_SESSION['role'] ?? '';
         if ($userId > 0) {
-            $res = mysqli_query($conn, "SELECT id, name, username, role FROM users WHERE id = $userId LIMIT 1");
-            if ($res && mysqli_num_rows($res) > 0) {
-                $user = mysqli_fetch_assoc($res);
-                $user['role'] = $role ?: $user['role'];
+            $user = dbFetchOne($conn, "SELECT id, name, username, role FROM users WHERE id = ? AND status = 'active' LIMIT 1", "i", [$userId]);
+            if ($user) {
+                $user['role'] = $user['role'];
                 return $user;
             }
         }
     } elseif (function_exists('isStudent') && isStudent()) {
         $studentId = (int)($_SESSION['student_id'] ?? 0);
         if ($studentId > 0) {
-            $res = mysqli_query($conn, "SELECT id, name, class_id FROM students WHERE id = $studentId LIMIT 1");
-            if ($res && mysqli_num_rows($res) > 0) {
-                $user = mysqli_fetch_assoc($res);
+            $user = dbFetchOne($conn, "SELECT id, name, class_id FROM students WHERE id = ? AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1", "i", [$studentId]);
+            if ($user) {
                 $user['role'] = 'student';
                 return $user;
             }

@@ -9,10 +9,6 @@
  * 3. Browser Dashboard (Admin Manual Trigger)
  */
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
-
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/services/push/VapidManager.php';
 require_once __DIR__ . '/services/push/WebPushService.php';
@@ -31,19 +27,21 @@ if (function_exists('ensureNotificationPushColumn')) {
 $isCli = (php_sapi_name() === 'cli' || defined('STDIN'));
 $isAdminSession = (isset($_SESSION['role']) && $_SESSION['role'] === 'admin');
 
-// Retrieve secure cron token from settings or fallback to default
-$storedToken = 'atsede_cron_2026_secure';
+// Retrieve secure cron token from settings; generate a random one on first
+// run (never a hardcoded default that anyone reading the repo would know).
+$storedToken = '';
 if (isset($conn) && $conn) {
     $tokenRow = dbFetchOne($conn, "SELECT setting_value FROM settings WHERE setting_key = 'cron_secret_token' LIMIT 1");
-    if ($tokenRow && !empty($tokenRow['setting_value'])) {
+    if ($tokenRow && !empty($tokenRow['setting_value']) && trim($tokenRow['setting_value']) !== 'atsede_cron_2026_secure') {
         $storedToken = trim($tokenRow['setting_value']);
     } else {
-        // Auto-seed default cron token if not present
-        @dbExecute($conn, "INSERT IGNORE INTO settings (setting_key, setting_value, updated_at) VALUES ('cron_secret_token', ?, NOW())", "s", [$storedToken]);
+        $storedToken = bin2hex(random_bytes(24));
+        @dbExecute($conn, "INSERT INTO settings (setting_key, setting_value, updated_at) VALUES ('cron_secret_token', ?, NOW()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()", "s", [$storedToken]);
     }
 }
 
-$providedToken = $_GET['token'] ?? $_POST['token'] ?? '';
+// Accept the token via header or POST body (GET kept for existing cron URLs)
+$providedToken = $_SERVER['HTTP_X_CRON_TOKEN'] ?? $_POST['token'] ?? $_GET['token'] ?? '';
 $isAuthorized = $isCli || $isAdminSession || (!empty($providedToken) && hash_equals($storedToken, $providedToken));
 
 // If unauthorized access
@@ -262,7 +260,7 @@ function dispatchPendingPushAlerts($conn, &$cronReport) {
             'body' => $notif['message'],
             'url' => (!empty($notif['related_page']) && strpos($notif['related_page'], '/') === 0) 
                         ? $notif['related_page'] 
-                        : '/exam/notifications.php',
+                        : BASE_URL . 'notifications.php',
             'tag' => 'notif_' . $notif['id']
         ];
 

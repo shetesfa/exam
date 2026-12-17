@@ -129,14 +129,17 @@ if ($authUser['role'] === 'student') {
         "is",
         [$authUser['id'], $since]
     );
-} else {
-    // Admins or attendance submitters
+} elseif ($authUser['role'] === 'admin') {
+    // Admins pull all marks
     $marks = dbFetchAll(
         $conn,
         "SELECT id, student_id, class_id, semester_id, assignment, participation, attendance, mid, final, total, last_updated, local_uuid FROM marks WHERE last_updated > ? AND (is_deleted = 0 OR is_deleted IS NULL) $classFilter",
         "s",
         [$since]
     );
+} else {
+    // Attendance submitters handle attendance only; marks are not theirs to pull
+    $marks = [];
 }
 
 json_out([

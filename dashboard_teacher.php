@@ -42,8 +42,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['change_password'])) {
         
         if (!$pass_data || !password_verify($current_pass, $pass_data['password'])) {
             $password_error = "የአሁኑ የይለፍ ቃል ትክክል አይደለም!";
-        } elseif (strlen($new_pass) < 3) {
-            $password_error = "የይለፍ ቃል ቢያንስ 3 ዲጂት መሆን አለበት!";
+        } elseif (strlen($new_pass) < 6) {
+            $password_error = "የይለፍ ቃል ቢያንስ 6 ዲጂት መሆን አለበት!";
         } elseif ($new_pass !== $confirm_pass) {
             $password_error = "ያስገቧቸው የይለፍ ቃሎች አይመሳሰሉም!";
         } else {
@@ -143,7 +143,13 @@ if ($selected_class_id > 0) {
 if (isset($_POST['ajax_save_marks'])) {
     header('Content-Type: application/json');
     $response = ['success' => false, 'message' => ''];
-    
+
+    if (!verifyCsrfToken($_POST['csrf_token'] ?? '')) {
+        $response['message'] = 'csrf_failed';
+        echo json_encode($response);
+        exit();
+    }
+
     if ($is_locked) {
         $response['message'] = 'locked';
         echo json_encode($response);
@@ -195,6 +201,9 @@ if (isset($_POST['ajax_save_marks'])) {
         exit();
     }
     
+    // Use the scheme of the class/semester actually being saved, not the page's selected class
+    $marking_scheme = getMarkingScheme($conn, $t_id, $class_id, $sem_id);
+
     $max_values = [
         'assignment' => $marking_scheme['component1_percentage'] ?? 20,
         'participation' => $marking_scheme['component2_percentage'] ?? 20,
@@ -227,22 +236,25 @@ if (isset($_POST['ajax_save_marks'])) {
     $final = ($field === 'final') ? $value : ($existing ? floatval($existing['final']) : 0);
     $total = $assignment + $participation + $attendance + $mid + $final;
     
-    $saved = dbExecute(
-        $conn,
-        "INSERT INTO marks (student_id, class_id, teacher_id, semester_id, assignment, participation, attendance, mid, final, total, last_updated)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
-         ON DUPLICATE KEY UPDATE 
-            assignment = VALUES(assignment),
-            participation = VALUES(participation),
-            attendance = VALUES(attendance),
-            mid = VALUES(mid),
-            final = VALUES(final),
-            total = VALUES(total),
-            class_id = VALUES(class_id),
-            last_updated = NOW()",
-        "iiiidddddd",
-        [$student_id, $class_id, $t_id, $sem_id, $assignment, $participation, $attendance, $mid, $final, $total]
-    );
+    // One marks row per (teacher, student, semester): update the existing
+    // row by id so a student who changed class moves their row instead of
+    // leaving a stale duplicate behind (the unique key includes class_id).
+    if ($existing) {
+        $saved = dbExecute(
+            $conn,
+            "UPDATE marks SET class_id = ?, assignment = ?, participation = ?, attendance = ?, mid = ?, final = ?, total = ?, last_updated = NOW() WHERE id = ?",
+            "iddddddi",
+            [$class_id, $assignment, $participation, $attendance, $mid, $final, $total, intval($existing['id'])]
+        );
+    } else {
+        $saved = dbExecute(
+            $conn,
+            "INSERT INTO marks (student_id, class_id, teacher_id, semester_id, assignment, participation, attendance, mid, final, total, last_updated)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())",
+            "iiiidddddd",
+            [$student_id, $class_id, $t_id, $sem_id, $assignment, $participation, $attendance, $mid, $final, $total]
+        );
+    }
     
     echo json_encode(['success' => (bool)$saved, 'total' => $total]);
     exit();
@@ -568,7 +580,7 @@ $nav_active = 'dashboard_teacher';
                 <div class="class-buttons">
                     <?php foreach($teacher_classes as $class): ?>
                     <a href="?class_id=<?php echo $class['class_id']; ?>" class="btn-class <?php echo ($selected_class_id == $class['class_id']) ? 'active' : ''; ?> <?php echo $class['locked'] ? 'locked' : ''; ?>">
-                        <?php echo $class['locked'] ? '🔒' : '📖'; ?> <?php echo $class['class_name']; ?>
+                        <?php echo $class['locked'] ? '🔒' : '📖'; ?> <?php echo htmlspecialchars((string)$class['class_name']); ?>
                         <span class="student-badge"><?php echo $class['student_count']; ?></span>
                     </a>
                     <?php endforeach; ?>
@@ -578,9 +590,9 @@ $nav_active = 'dashboard_teacher';
             <div class="class-info-card">
                 <div class="class-details">
                     <h2><?php echo $selected_class['class_name']; ?></h2>
-                    <p>👨‍🏫 <?php echo $user_name; ?> | 👥 <?php echo $students ? mysqli_num_rows($students) : 0; ?> ተማሪዎች</p>
+                    <p>👨‍🏫 <?php echo htmlspecialchars((string)$user_name); ?> | 👥 <?php echo $students ? mysqli_num_rows($students) : 0; ?> ተማሪዎች</p>
                 </div>
-                <div class="semester-badge"><?php echo $current_semester ? $current_semester['name'] : ''; ?></div>
+                <div class="semester-badge"><?php echo $current_semester ? htmlspecialchars((string)$current_semester['name']) : ''; ?></div>
             </div>
 
           <!--   <div class="scheme-editor">
@@ -588,7 +600,7 @@ $nav_active = 'dashboard_teacher';
                     <h3>⚙️ የውጤት አሰጣጥ ዘዴ</h3>
                     <div class="total-percentage">📊 <span id="totalPercent">100</span>%</div>
                 </div>
-                <form method="POST" id="schemeForm" onsubmit="return validateScheme()">
+                <form method="POST" id="schemeForm" onsubmit="return validateScheme(this)">
                     <input type="hidden" name="class_id" value="<?php echo $selected_class['class_id']; ?>">
                     <div class="scheme-grid">
                         <?php for($i=1; $i<=5; $i++): ?>
@@ -756,14 +768,15 @@ $nav_active = 'dashboard_teacher';
             document.getElementById('totalPercent').textContent = total;
         }
 
-        function validateScheme() {
+        function validateScheme(form) {
             let total = 0;
             for(let i=1; i<=5; i++) total += parseFloat(document.getElementById('c'+i+'_perc')?.value) || 0;
             if(total !== 100) { alert('ማስጠንቀቂያ! ጠቅላላ መቶኛ 100% መሆን አለበት!\nአሁን: ' + total + '%'); return false; }
-            return confirm('ማስጠንቀቂያ! የውጤት አሰጣጥ ዘዴ መቀየር ቀደም ሲል የገቡ ውጤቶች ላይ ተጽዕኖ ሊኖረው ይችላል። መቀጠል እርግጠኛ ነዎት?');
+            form.dataset.armText = 'ዘዴው ይቀየር? እንደገና ይጫኑ';
+            return twoTapConfirm(form);
         }
 
-        window.MARKING_SCHEME = <?php echo json_encode($marking_scheme, JSON_UNESCAPED_UNICODE); ?>;
+        window.MARKING_SCHEME = <?php echo json_encode($marking_scheme, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
         const currentClassId = <?php echo $selected_class_id ?: 0; ?>;
 
         function attachMarkInputListeners() {
@@ -843,6 +856,7 @@ $nav_active = 'dashboard_teacher';
             fd.append('field', field); fd.append('value', value);
             fd.append('class_id', <?php echo $selected_class_id ?: 0; ?>);
             fd.append('semester_id', <?php echo $semester_id ?: 0; ?>);
+            fd.append('csrf_token', '<?php echo generateCsrfToken(); ?>');
             fetch(window.location.href, { method: 'POST', body: fd })
             .then(r => r.json()).then(d => {
                 if(d.success) { 
@@ -910,7 +924,7 @@ $nav_active = 'dashboard_teacher';
                     const headerTitle = document.querySelector('.class-info-card .class-details h2');
                     if (headerTitle) headerTitle.textContent = targetClass.name;
                     const headerSub = document.querySelector('.class-info-card .class-details p');
-                    if (headerSub) headerSub.innerHTML = '👨‍🏫 <?php echo addslashes($user_name); ?> | 👥 ' + students.length + ' ተማሪዎች';
+                    if (headerSub) headerSub.textContent = '👨‍🏫 ' + <?php echo json_encode((string)$user_name, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?> + ' | 👥 ' + students.length + ' ተማሪዎች';
                 }
 
                 const container = document.querySelector('.students-container');
@@ -1020,6 +1034,34 @@ $nav_active = 'dashboard_teacher';
             }); 
         });
     </script>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>

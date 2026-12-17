@@ -4,6 +4,11 @@ requireAdmin();
 
 $message = '';
 $error = '';
+// Post/Redirect/Get: a refresh after adding must not re-submit the form
+// (duplicate students/teachers). The result message travels in the session.
+if (!empty($_SESSION['flash_message'])) { $message = $_SESSION['flash_message']; unset($_SESSION['flash_message']); }
+if (!empty($_SESSION['flash_error'])) { $error = $_SESSION['flash_error']; unset($_SESSION['flash_error']); }
+
 
 // Handle Add/Edit/Delete
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -14,7 +19,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $name = trim($_POST['name'] ?? '');
             $username = trim($_POST['username'] ?? '');
             $phone = trim($_POST['phone'] ?? '');
-            $password = hashPassword('123');
+            $one_time_password = generateOneTimePassword();
+            $password = hashPassword($one_time_password);
             
             if (!empty($name) && !empty($username)) {
                 // Check if username exists
@@ -30,7 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         [$name, $username, $phone, $password]
                     );
                     if ($saved) {
-                        $message = "መምህር በትክክል ተመዝግቧል! የተጠቃሚ ስም: $username | የይለፍ ቃል: 123";
+                        $message = "መምህር በትክክል ተመዝግቧል! የተጠቃሚ ስም: $username | የአንድ ጊዜ የይለፍ ቃል: $one_time_password (ለመምህሩ ይስጡት — በመጀመሪያ መግቢያ የራሱን ይቀይራል) — ቀጣይ እርምጃ፦ መምህሩን ለክፍልና ትምህርት ይመድቡ (የምደባ ገጽ)።";
                     } else {
                         $error = "ስህተት ተከስቷል!";
                     }
@@ -41,27 +47,65 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if (isset($_POST['import_excel_teachers'])) {
-            $uploaded_path = null;
-            if (!empty($_FILES['excel_file']['tmp_name']) && is_uploaded_file($_FILES['excel_file']['tmp_name'])) {
+            // CSV import in pure PHP (works on Render/Linux; no shell scripts).
+            // Columns: name, username, phone (phone optional). A header row is skipped.
+            if (empty($_FILES['excel_file']['tmp_name']) || !is_uploaded_file($_FILES['excel_file']['tmp_name'])) {
+                $error = "እባክዎ የCSV ፋይል ይምረጡ!";
+            } else {
                 $ext = strtolower(pathinfo($_FILES['excel_file']['name'], PATHINFO_EXTENSION));
-                if (in_array($ext, ['xlsx', 'xls', 'csv'])) {
-                    $target = __DIR__ . '/uploads/teachers_import_' . time() . '.' . $ext;
-                    if (move_uploaded_file($_FILES['excel_file']['tmp_name'], $target)) {
-                        $uploaded_path = $target;
+                if ($ext !== 'csv') {
+                    $error = "እባክዎ ፋይሉን ወደ CSV ቀይረው ይጫኑ (Excel: File > Save As > CSV)። አምዶች፦ ስም, የተጠቃሚ ስም, ስልክ";
+                } else {
+                    $handle = fopen($_FILES['excel_file']['tmp_name'], 'r');
+                    if (!$handle) {
+                        $error = "ፋይሉን መክፈት አልተቻለም!";
+                    } else {
+                        $imported = 0;
+                        $skipped = 0;
+                        $created_list = [];
+                        $first_row = true;
+                        while (($row = fgetcsv($handle)) !== false) {
+                            if ($first_row) {
+                                $first_row = false;
+                                $head = mb_strtolower(trim((string)($row[0] ?? '')), 'UTF-8');
+                                if ($head === 'name' || $head === 'ስም' || $head === 'full name') {
+                                    continue; // header row
+                                }
+                            }
+                            $t_name = trim((string)($row[0] ?? ''));
+                            $t_username = trim((string)($row[1] ?? ''));
+                            $t_phone = trim((string)($row[2] ?? ''));
+                            if ($t_name === '' || $t_username === '') {
+                                $skipped++;
+                                continue;
+                            }
+                            $exists = dbFetchOne($conn, "SELECT id FROM users WHERE username = ?", "s", [$t_username]);
+                            if ($exists) {
+                                $skipped++;
+                                continue;
+                            }
+                            $otp = generateOneTimePassword();
+                            $saved = dbExecute(
+                                $conn,
+                                "INSERT INTO users (name, username, phone, role, password, first_login) VALUES (?, ?, ?, 'teacher', ?, 1)",
+                                "ssss",
+                                [$t_name, $t_username, $t_phone, hashPassword($otp)]
+                            );
+                            if ($saved) {
+                                $imported++;
+                                $created_list[] = $t_username . ': ' . $otp;
+                            } else {
+                                $skipped++;
+                            }
+                        }
+                        fclose($handle);
+                        if ($imported > 0) {
+                            $message = "{$imported} መምህራን ተመዝግበዋል! የአንድ ጊዜ የይለፍ ቃላት (ለእያንዳንዱ ይስጡ — በመጀመሪያ መግቢያ ይቀይራሉ)፦ " . implode(' | ', $created_list) . ($skipped > 0 ? " — {$skipped} ረድፎች ተዘልለዋል (ባዶ/ድግግሞሽ)።" : "");
+                        } else {
+                            $error = "ምንም መምህር አልተመዘገበም! ፋይሉን ያረጋግጡ (አምዶች፦ ስም, የተጠቃሚ ስም, ስልክ)።";
+                        }
                     }
                 }
-            } elseif (file_exists(__DIR__ . '/መምህራን.xlsx')) {
-                $uploaded_path = __DIR__ . '/መምህራን.xlsx';
-            }
-            
-            if ($uploaded_path) {
-                $pyScript = escapeshellarg('C:/Users/Tesfa/.gemini/antigravity/brain/2fa187f5-ad49-481e-ac72-bde341e622cf/scratch/import_teachers.py');
-                $filePathArg = escapeshellarg($uploaded_path);
-                $cmd = "python $pyScript $filePathArg";
-                $output = shell_exec($cmd);
-                $message = "የመምህራን መረጃ ከ Excel ፋይል በትክክል ተጭኗል!";
-            } else {
-                $error = "እባክዎ ትክክለኛ የ Excel (.xlsx) ፋይል ይምረጡ!";
             }
         }
         
@@ -94,27 +138,63 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         
         if (isset($_POST['delete_teacher'])) {
             $teacher_id = intval($_POST['teacher_id'] ?? 0);
-            
+
             if ($teacher_id > 0) {
-                mysqli_begin_transaction($conn);
-                try {
-                    dbExecute($conn, "DELETE FROM marks WHERE teacher_id = ?", "i", [$teacher_id]);
-                    dbExecute($conn, "DELETE FROM teacher_class WHERE teacher_id = ?", "i", [$teacher_id]);
-                    dbExecute($conn, "DELETE FROM users WHERE id = ? AND role = 'teacher'", "i", [$teacher_id]);
-                    
-                    mysqli_commit($conn);
-                    $message = "መምህር በትክክል ተሰርዟል!";
-                } catch (Exception $e) {
-                    mysqli_rollback($conn);
-                    $error = "መምህሩን መሰረዝ አልተቻለም!";
+                // Real student history protects a teacher from deletion.
+                // Everything else (own exams, lesson plans, assignments,
+                // tokens) is removed together with the account.
+                $marks_block = dbFetchOne($conn, "SELECT COUNT(*) as cnt FROM marks WHERE teacher_id = ?", "i", [$teacher_id]);
+                $att_block = dbFetchOne($conn, "SELECT COUNT(*) as cnt FROM attendance_records WHERE teacher_id = ? OR marked_by = ?", "ii", [$teacher_id, $teacher_id]);
+                $blockers = [];
+                if (intval($marks_block['cnt'] ?? 0) > 0) $blockers[] = intval($marks_block['cnt']) . " የውጤት መዝገብ";
+                if (intval($att_block['cnt'] ?? 0) > 0) $blockers[] = intval($att_block['cnt']) . " የመገኘት መዝገብ";
+
+                if (!empty($blockers)) {
+                    $error = "መምህሩን መሰረዝ አይቻልም፦ " . implode('፣ ', $blockers) . " አለው። መጀመሪያ እነዚያን መዝገቦች (ወይም የተማሪዎቹን መዝገብ) ይሰርዙ።";
+                } else {
+                    mysqli_begin_transaction($conn);
+                    $ok = true;
+                    $admin_id = intval($_SESSION['user_id'] ?? 0);
+                    $steps = [
+                        ["DELETE FROM exam_questions WHERE exam_id IN (SELECT id FROM exams WHERE teacher_id = ?)", "i", [$teacher_id]],
+                        ["DELETE FROM exams WHERE teacher_id = ?", "i", [$teacher_id]],
+                        ["DELETE FROM lesson_plans WHERE teacher_id = ?", "i", [$teacher_id]],
+                        ["DELETE FROM teacher_class WHERE teacher_id = ?", "i", [$teacher_id]],
+                        ["DELETE FROM profile_change_requests WHERE teacher_id = ?", "i", [$teacher_id]],
+                        ["DELETE FROM notification_targets WHERE user_id = ?", "i", [$teacher_id]],
+                        ["DELETE FROM auth_tokens WHERE user_id = ?", "i", [$teacher_id]],
+                        ["UPDATE attendance_days SET created_by = ? WHERE created_by = ?", "ii", [$admin_id, $teacher_id]],
+                        ["UPDATE calendar_events SET created_by = ? WHERE created_by = ?", "ii", [$admin_id, $teacher_id]],
+                    ];
+                    foreach ($steps as [$sql, $types, $params]) {
+                        if (dbExecute($conn, $sql, $types, $params) === false) { $ok = false; break; }
+                    }
+                    if ($ok) {
+                        $del_stmt = mysqli_prepare($conn, "DELETE FROM users WHERE id = ? AND role = 'teacher'");
+                        if ($del_stmt) {
+                            mysqli_stmt_bind_param($del_stmt, "i", $teacher_id);
+                            $del_ok = mysqli_stmt_execute($del_stmt);
+                            $ok = $del_ok && mysqli_stmt_affected_rows($del_stmt) === 1;
+                            mysqli_stmt_close($del_stmt);
+                        } else {
+                            $ok = false;
+                        }
+                    }
+                    if ($ok && mysqli_commit($conn)) {
+                        $message = "መምህር በትክክል ተሰርዟል!";
+                    } else {
+                        mysqli_rollback($conn);
+                        $error = "መምህሩን መሰረዝ አልተቻለም! እባክዎ እንደገና ይሞክሩ።";
+                    }
                 }
             }
         }
         
         if (isset($_POST['reset_password'])) {
             $teacher_id = intval($_POST['teacher_id'] ?? 0);
-            $new_password = hashPassword('123');
-            
+            $one_time_password = generateOneTimePassword();
+            $new_password = hashPassword($one_time_password);
+
             if ($teacher_id > 0) {
                 $reset = dbExecute(
                     $conn,
@@ -123,7 +203,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     [$new_password, $teacher_id]
                 );
                 if ($reset) {
-                    $message = "የይለፍ ቃል ወደ 123 ተመልሷል!";
+                    $message = "የይለፍ ቃል ተቀይሯል! የአንድ ጊዜ የይለፍ ቃል: $one_time_password (ለመምህሩ ይስጡት — በመጀመሪያ መግቢያ ይቀይራል)";
                 } else {
                     $error = "ስህተት ተከስቷል!";
                 }
@@ -183,13 +263,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // Get current academic year
 $current_year_query = "SELECT * FROM academic_years WHERE status = 'active' LIMIT 1";
-$current_year_result = mysqli_query($conn, $current_year_query);
+$current_year_result = mysqli_query($conn, $current_year_query); if (!$current_year_result) { $current_year_result = mysqli_query($conn, "SELECT 1 AS id WHERE 0"); }
 $current_year = mysqli_fetch_assoc($current_year_result);
 $current_ethiopian_year = $current_year ? $current_year['ethiopian_year'] : 2017;
 
+
+// PRG redirect after POST (see flash read above)
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($message !== '' || $error !== '')) {
+    if ($message !== '') $_SESSION['flash_message'] = $message;
+    if ($error !== '') $_SESSION['flash_error'] = $error;
+    $qs = !empty($_GET) ? ('?' . http_build_query($_GET)) : '';
+    header("Location: " . basename((string)($_SERVER['PHP_SELF'] ?? '')) . $qs);
+    exit();
+}
+
 // Get all teachers with username
 $teachers_query = "SELECT * FROM users WHERE role='teacher' ORDER BY name";
-$teachers = mysqli_query($conn, $teachers_query);
+$teachers = mysqli_query($conn, $teachers_query); if (!$teachers) { $teachers = mysqli_query($conn, "SELECT 1 AS id WHERE 0"); }
 $teachers_count = mysqli_num_rows($teachers);
 
 // Get all assignments with full details for each teacher
@@ -205,7 +295,7 @@ $all_assignments_query = "SELECT tc.*,
                           JOIN classes c ON tc.class_id = c.id
                           JOIN semesters s ON tc.semester_id = s.id
                           ORDER BY s.ethiopian_year DESC, s.semester_number DESC, c.name";
-$all_assignments = mysqli_query($conn, $all_assignments_query);
+$all_assignments = mysqli_query($conn, $all_assignments_query); if (!$all_assignments) { $all_assignments = mysqli_query($conn, "SELECT 1 AS id WHERE 0"); }
 $total_assignments_count = mysqli_num_rows($all_assignments);
 
 // Organize assignments by teacher and year
@@ -226,6 +316,19 @@ while($assignment = mysqli_fetch_assoc($all_assignments)) {
     
     $semester_key = 'semester' . $assignment['semester_number'];
     $teacher_history[$teacher_id][$year][$semester_key][] = $assignment;
+}
+
+// Per-teacher deletion blockers (real student history only)
+$teacher_blockers = [];
+$blocker_rows = dbFetchAll($conn, "SELECT u.id,
+    (SELECT COUNT(*) FROM marks m WHERE m.teacher_id = u.id) as marks_cnt,
+    (SELECT COUNT(*) FROM attendance_records ar WHERE ar.teacher_id = u.id OR ar.marked_by = u.id) as att_cnt
+    FROM users u WHERE u.role = 'teacher'");
+foreach ($blocker_rows as $br) {
+    $parts = [];
+    if (intval($br['marks_cnt']) > 0) $parts[] = intval($br['marks_cnt']) . " የውጤት መዝገብ";
+    if (intval($br['att_cnt']) > 0) $parts[] = intval($br['att_cnt']) . " የመገኘት መዝገብ";
+    $teacher_blockers[intval($br['id'])] = $parts;
 }
 
 // Get pending profile change requests
@@ -1267,7 +1370,7 @@ $nav_active = 'manage_teachers';
                             ✅ አጽድቅ
                         </button>
                     </form>
-                    <button onclick="openRejectModal(<?php echo $req['id']; ?>, '<?php echo htmlspecialchars(addslashes($req['current_name'])); ?>')" 
+                    <button onclick="openRejectModal(<?php echo $req['id']; ?>, <?php echo json_encode((string)$req['current_name'], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)" 
                             style="padding:8px 14px; font-size:12.5px; background:#EF4444; color:white; border:none; border-radius:10px; font-weight:700; cursor:pointer;">
                         ❌ ውድቅ አድርግ
                     </button>
@@ -1324,7 +1427,7 @@ $nav_active = 'manage_teachers';
                     </div>
                 </div>
                 <button type="submit" name="add_teacher" class="btn-primary-action">
-                    ➕ መምህር መዝግብ (ነባሪ የይለፍ ቃል: 123)
+                    ➕ መምህር መዝግብ (የአንድ ጊዜ የይለፍ ቃል ይፈጠራል)
                 </button>
             </form>
         </div>
@@ -1342,7 +1445,8 @@ $nav_active = 'manage_teachers';
             </p>
             <form method="POST" enctype="multipart/form-data" style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
                 <?php echo csrfField(); ?>
-                <input type="file" name="excel_file" accept=".xlsx,.xls,.csv" class="form-control" style="max-width: 320px;">
+                <input type="file" name="excel_file" accept=".csv" class="form-control" style="max-width: 320px;">
+                <small style="display:block; color:#64748b; margin-top:4px;">CSV ብቻ (አምዶች፦ ስም, የተጠቃሚ ስም, ስልክ) — Excel ፋይልን Save As &gt; CSV ያድርጉ</small>
                 <button type="submit" name="import_excel_teachers" class="btn-primary-action" style="background: #10B981; border: none;">
                     📥 Excel ፋይል አስመጣ (Import)
                 </button>
@@ -1408,13 +1512,13 @@ $nav_active = 'manage_teachers';
                                 👤 መገለጫ
                             </a>
                             
-                            <button type="button" onclick="editTeacher(<?php echo $teacher_id; ?>, '<?php echo htmlspecialchars(addslashes($teacher_name), ENT_QUOTES); ?>', '<?php echo htmlspecialchars(addslashes($teacher_username), ENT_QUOTES); ?>', '<?php echo htmlspecialchars(addslashes($teacher_phone ?? ''), ENT_QUOTES); ?>')" 
+                            <button type="button" onclick="editTeacher(<?php echo $teacher_id; ?>, <?php echo json_encode((string)$teacher_name, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>, <?php echo json_encode((string)$teacher_username, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>, <?php echo json_encode((string)($teacher_phone ?? ''), JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)" 
                                     class="btn btn-edit">
                                 ✏️ አስተካክል
                             </button>
                             
                             <form method="POST" style="display: inline;" 
-                                  onsubmit="return confirm('የ[<?php echo htmlspecialchars(addslashes($teacher_name), ENT_QUOTES); ?>] የይለፍ ቃል ወደ 123 መመለስ እርግጠኛ ነዎት?')">
+                                  onsubmit="return twoTapConfirm(this)" data-arm-text="<?php echo htmlspecialchars('የ[' . $teacher_name . '] ይለፍ ቃል ይታደስ? እንደገና ይጫኑ', ENT_QUOTES, 'UTF-8'); ?>">
                                 <?php echo csrfField(); ?>
                                 <input type="hidden" name="teacher_id" value="<?php echo $teacher_id; ?>">
                                 <button type="submit" name="reset_password" class="btn btn-reset">
@@ -1422,9 +1526,9 @@ $nav_active = 'manage_teachers';
                                 </button>
                             </form>
                             
-                            <?php if(!$has_history): ?>
+                            <?php $t_blockers = $teacher_blockers[intval($teacher_id)] ?? []; if(empty($t_blockers)): ?>
                             <form method="POST" style="display: inline;" 
-                                  onsubmit="return confirm('መምህር [<?php echo htmlspecialchars(addslashes($teacher_name), ENT_QUOTES); ?>] መሰረዝ ይፈልጋሉ? የተያያዙ ውጤቶችና ምደባዎች ይሰረዛሉ!')">
+                                  onsubmit="return twoTapConfirm(this)" data-arm-text="<?php echo htmlspecialchars('መምህር [' . $teacher_name . '] ይሰረዝ? እንደገና ይጫኑ', ENT_QUOTES, 'UTF-8'); ?>">
                                 <?php echo csrfField(); ?>
                                 <input type="hidden" name="teacher_id" value="<?php echo $teacher_id; ?>">
                                 <button type="submit" name="delete_teacher" class="btn btn-delete">
@@ -1432,10 +1536,11 @@ $nav_active = 'manage_teachers';
                                 </button>
                             </form>
                             <?php else: ?>
-                            <button type="button" class="btn btn-delete" style="opacity: 0.55; cursor: not-allowed;" 
-                                    title="ይህ መምህር ታሪክ አለው መሰረዝ አይቻልም">
+                            <button type="button" class="btn btn-delete" style="opacity: 0.55; cursor: not-allowed;"
+                                    title="<?php echo htmlspecialchars('መሰረዝ አይቻልም፦ ' . implode('፣ ', $t_blockers) . ' አለው። መጀመሪያ እነዚያን ይሰርዙ።', ENT_QUOTES, 'UTF-8'); ?>">
                                 🗑️ መሰረዝ አይቻልም
                             </button>
+                            <span style="display:block; font-size:0.72rem; color:#b91c1c; margin-top:4px;"><?php echo htmlspecialchars(implode('፣ ', $t_blockers) . ' አለው', ENT_QUOTES, 'UTF-8'); ?></span>
                             <?php endif; ?>
                         </div>
 
@@ -1627,6 +1732,28 @@ $nav_active = 'manage_teachers';
             if (event.target === rejM) closeRejectModal();
         }
     </script>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+// Two-tap confirm: first tap arms the button with the question, second tap
+// (within 5 seconds) executes, then it auto-disarms. Replaces native
+// confirm() dialogs, which automated browsers auto-cancel.
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+</script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>

@@ -3,6 +3,11 @@
  * scratch/lint_all.php
  * Syntax check across all PHP files in the project.
  */
+// CLI only: this script shells out to php -l; never run it from the web.
+if (php_sapi_name() !== 'cli') {
+    http_response_code(403);
+    exit('CLI only');
+}
 
 $root = dirname(__DIR__);
 $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root));

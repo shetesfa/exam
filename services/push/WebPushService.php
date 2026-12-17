@@ -28,6 +28,11 @@ class WebPushService {
                 $httpHeaders[] = "$k: $v";
             }
 
+            if (!function_exists('curl_init')) {
+                // No curl extension: push delivery is unavailable, but the
+                // in-app notification is already stored. Never fatal here.
+                return ['success' => false, 'http_code' => 0, 'error' => 'curl extension missing'];
+            }
             $ch = curl_init($sub['endpoint']);
             curl_setopt_array($ch, [
                 CURLOPT_POST => true,

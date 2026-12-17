@@ -15,7 +15,7 @@ defined('DB_USER') or define('DB_USER', getenv('DB_USER') ?: 'root');
 defined('DB_PASS') or define('DB_PASS', getenv('DB_PASS') !== false ? getenv('DB_PASS') : '');  
 defined('DB_NAME') or define('DB_NAME', getenv('DB_NAME') ?: 'atsede_sunday_school'); 
 defined('DB_PORT') or define('DB_PORT', getenv('DB_PORT') ? intval(getenv('DB_PORT')) : 3306);
-defined('DB_SSL')  or define('DB_SSL', getenv('DB_SSL') === '1' || getenv('DB_SSL') === 'true');
+defined('DB_SSL')  or define('DB_SSL', in_array(strtolower(trim((string)getenv('DB_SSL'))), ['1', 'true', 'yes', 'on'], true));
 
 // Debug mode (off by default for security)
 defined('APP_DEBUG') or define('APP_DEBUG', getenv('APP_DEBUG') === '1');
@@ -41,7 +41,7 @@ if (!defined('BASE_URL')) {
         define('BASE_URL', $scheme . '://' . $_SERVER['HTTP_HOST'] . $subPath);
     } else {
         // CLI / cron fallback — no HTTP request available
-        define('BASE_URL', '/exam/');
+        define('BASE_URL', '/');
     }
 }
 
@@ -84,11 +84,17 @@ if (!$conn) {
     die("እባክዎ እንደገና ይሞክሩ። ችግሩ ከቀጠለ ትምህርት ክፍልን ያነጋግሩ።");
 }
 
+mysqli_options($conn, MYSQLI_OPT_CONNECT_TIMEOUT, 10);
+
 if (defined('DB_SSL') && DB_SSL) {
     $caPath = getenv('MYSQL_ATTR_SSL_CA') ?: (file_exists('/etc/ssl/certs/ca-certificates.crt') ? '/etc/ssl/certs/ca-certificates.crt' : null);
-    if ($caPath) {
-        mysqli_ssl_set($conn, NULL, NULL, $caPath, NULL, NULL);
+    if (!$caPath) {
+        // Fail closed: never silently downgrade to an unverified TLS connection
+        error_log("DB_SSL enabled but no CA bundle found; refusing to connect");
+        http_response_code(500);
+        die("እባክዎ እንደገና ይሞክሩ። ችግሩ ከቀጠለ ትምህርት ክፍልን ያነጋግሩ።");
     }
+    mysqli_ssl_set($conn, NULL, NULL, $caPath, NULL, NULL);
     $connected = @mysqli_real_connect($conn, DB_HOST, DB_USER, DB_PASS, DB_NAME, DB_PORT, NULL, MYSQLI_CLIENT_SSL);
 } else {
     $connected = @mysqli_real_connect($conn, DB_HOST, DB_USER, DB_PASS, DB_NAME, DB_PORT);
@@ -100,15 +106,25 @@ if (!$connected) {
     die(APP_DEBUG ? ("Connection failed: " . mysqli_connect_error()) : "እባክዎ እንደገና ይሞክሩ። ችግሩ ከቀጠለ ትምህርት ክፍልን ያነጋግሩ።");
 }
 
+// The codebase is written for classic mysqli false-return semantics
+// (if (!$stmt), @dbExecute, graceful degradation). PHP 8.1+ defaults to
+// throwing mysqli_sql_exception, which would turn recoverable query
+// failures (e.g. TiDB DDL races in the ensure* helpers) into 500s.
+mysqli_report(MYSQLI_REPORT_OFF);
+
 mysqli_set_charset($conn, "utf8mb4");
+// Keep SQL NOW()/CURDATE() on Ethiopian local time (PHP already uses
+// Africa/Addis_Ababa); offset form avoids TiDB named-zone dependence.
+@mysqli_query($conn, "SET time_zone = '+03:00'");
 @mysqli_query($conn, "SET sql_mode=(SELECT REPLACE(@@sql_mode,'ONLY_FULL_GROUP_BY',''))");
 
 // Start unified session if not started
 if (session_status() === PHP_SESSION_NONE) {
-    // Detect HTTPS - only enforce secure cookie if connection is genuinely direct HTTPS
-    // On HTTP, reverse proxies, or shared hostings, 'secure' cookie causes browsers to drop session cookies!
-    $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || 
-              (isset($_SERVER['SERVER_PORT']) && $_SERVER['SERVER_PORT'] == 443);
+    // Detect HTTPS (direct or via reverse proxy like Render) for the Secure cookie flag
+    $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ||
+              (isset($_SERVER['SERVER_PORT']) && $_SERVER['SERVER_PORT'] == 443) ||
+              ((isset($_SERVER['HTTP_X_FORWARDED_PROTO']) ? strtolower($_SERVER['HTTP_X_FORWARDED_PROTO']) : '') === 'https') ||
+              ((isset($_SERVER['HTTP_X_FORWARDED_SSL']) ? strtolower($_SERVER['HTTP_X_FORWARDED_SSL']) : '') === 'on');
 
     @ini_set('session.gc_maxlifetime', '604800'); // 7 days
     @ini_set('session.cookie_lifetime', '2592000'); // 30 days
@@ -181,6 +197,8 @@ function csrfField() {
 
 function dbQuery($conn, $sql, $types = "", $params = []) {
     if (empty($params)) {
+        // Static-SQL-only path: NEVER pass interpolated user input here.
+        // Dynamic values must go through $types/$params (prepared).
         return mysqli_query($conn, $sql);
     }
     $stmt = mysqli_prepare($conn, $sql);
@@ -254,9 +272,11 @@ function dbExecute($conn, $sql, $types = "", $params = []) {
 function createRememberMeToken($conn, $userId, $role = "teacher") {
     $token = bin2hex(random_bytes(32));
     $expires = date("Y-m-d H:i:s", time() + (60 * 86400)); // 60 days
-    dbExecute($conn, "INSERT INTO auth_tokens (user_id, token, role, expires_at, revoked) VALUES (?, ?, ?, ?, 0)", "isss", [$userId, $token, $role, $expires]);
+    // Store only the SHA-256 hash: a database leak must not yield usable tokens
+    dbExecute($conn, "INSERT INTO auth_tokens (user_id, token, role, expires_at, revoked) VALUES (?, ?, ?, ?, 0)", "isss", [$userId, hash('sha256', $token), $role, $expires]);
 
-    $secure = (!empty($_SERVER["HTTPS"]) && $_SERVER["HTTPS"] !== "off") || (isset($_SERVER["SERVER_PORT"]) && $_SERVER["SERVER_PORT"] == 443);
+    $secure = (!empty($_SERVER["HTTPS"]) && $_SERVER["HTTPS"] !== "off") || (isset($_SERVER["SERVER_PORT"]) && $_SERVER["SERVER_PORT"] == 443)
+              || ((isset($_SERVER["HTTP_X_FORWARDED_PROTO"]) ? strtolower($_SERVER["HTTP_X_FORWARDED_PROTO"]) : "") === "https");
     if (!headers_sent()) { setcookie("ats_remember", $token, [
         "expires" => time() + (60 * 86400),
         "path" => "/",
@@ -271,7 +291,7 @@ function createRememberMeToken($conn, $userId, $role = "teacher") {
 function clearRememberMeCookie($conn) {
     if (!empty($_COOKIE["ats_remember"])) {
         $token = $_COOKIE["ats_remember"];
-        dbExecute($conn, "UPDATE auth_tokens SET revoked = 1 WHERE token = ?", "s", [$token]);
+        dbExecute($conn, "UPDATE auth_tokens SET revoked = 1 WHERE token = ?", "s", [hash('sha256', (string)$token)]);
     }
     if (!headers_sent()) { setcookie("ats_remember", "", time() - 3600, "/"); }
 }
@@ -286,10 +306,14 @@ function checkRememberMeCookie($conn) {
     $token = trim((string)$_COOKIE["ats_remember"]);
     if (strlen($token) < 20) return;
 
-    $row = dbFetchOne($conn, "SELECT user_id, role FROM auth_tokens WHERE token = ? AND revoked = 0 AND expires_at > NOW() LIMIT 1", "s", [$token]);
+    $row = dbFetchOne($conn, "SELECT user_id, role FROM auth_tokens WHERE token = ? AND revoked = 0 AND expires_at > NOW() LIMIT 1", "s", [hash('sha256', $token)]);
     if ($row && !empty($row["user_id"])) {
         $userId = intval($row["user_id"]);
         $role = $row["role"];
+        // Privilege change (anonymous -> logged in): rotate the session id
+        if (session_status() === PHP_SESSION_ACTIVE && !headers_sent()) {
+            session_regenerate_id(true);
+        }
 
         if ($role === "student") {
             $student = dbFetchOne($conn, "SELECT id, name, class_id FROM students WHERE id = ? AND (is_deleted = 0 OR is_deleted IS NULL)", "i", [$userId]);
@@ -317,6 +341,27 @@ function checkRememberMeCookie($conn) {
 
 function hashPassword($password) {
     return password_hash($password, PASSWORD_DEFAULT);
+}
+
+/**
+ * Random one-time initial password for new/reset staff accounts.
+ * Unambiguous characters only (no 0/O, 1/l/I) so it can be read aloud or
+ * copied from the admin's screen without mistakes. The account is created
+ * with first_login = 1, so this password works exactly once: the user must
+ * set their own password immediately after signing in.
+ */
+function generateStudentPin() {
+    return str_pad((string) random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+}
+
+function generateOneTimePassword($length = 8) {
+    $alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    $max = strlen($alphabet) - 1;
+    $out = '';
+    for ($i = 0; $i < $length; $i++) {
+        $out .= $alphabet[random_int(0, $max)];
+    }
+    return $out;
 }
 
 function verifyPassword($password, $hash) {
@@ -434,14 +479,49 @@ function requireLogin() {
         header("Location: index.php");
         exit();
     }
+    enforceFirstLoginChange();
+}
+
+/**
+ * Force staff accounts still on their first-login (default) password to
+ * change it before using any protected page. Directly opening a dashboard
+ * URL must not bypass the change. The change/logout pages are exempt.
+ */
+function enforceFirstLoginChange() {
+    $page = basename((string)($_SERVER['PHP_SELF'] ?? ''));
+    if (in_array($page, ['change_password.php', 'logout.php'], true)) {
+        return;
+    }
+    if (empty($_SESSION['first_login'])) {
+        return;
+    }
+    // Re-check the DB so a password changed in another session clears the flag
+    if (isset($GLOBALS['conn'])) {
+        $row = dbFetchOne($GLOBALS['conn'], "SELECT first_login FROM users WHERE id = ?", "i", [intval($_SESSION['user_id'] ?? 0)]);
+        if ($row && intval($row['first_login']) === 0) {
+            $_SESSION['first_login'] = 0;
+            return;
+        }
+    }
+    header("Location: change_password.php");
+    exit();
 }
 
 function requireAdmin() {
     requireLogin();
     if (!isAdmin()) {
-        header("Location: index.php");
+        // Send logged-in staff to their own dashboard, not the login page
+        $role = $_SESSION['role'] ?? '';
+        if ($role === 'teacher') {
+            header("Location: dashboard_teacher.php");
+        } elseif ($role === 'attendance_submitter') {
+            header("Location: dashboard_attendance.php");
+        } else {
+            header("Location: index.php");
+        }
         exit();
     }
+    enforceFirstLoginChange();
 }
 
 function requireTeacher() {
@@ -450,6 +530,7 @@ function requireTeacher() {
         header("Location: index.php");
         exit();
     }
+    enforceFirstLoginChange();
 }
 
 function requireAttendanceSubmitter() {
@@ -458,11 +539,18 @@ function requireAttendanceSubmitter() {
         header("Location: index.php");
         exit();
     }
+    enforceFirstLoginChange();
 }
 
 function requireStudent() {
     if (!isStudent()) {
         header("Location: student_login.php");
+        exit();
+    }
+    $page = basename((string)($_SERVER['PHP_SELF'] ?? ''));
+    if (!in_array($page, ['student_change_pin.php', 'student_logout.php'], true)
+        && !empty($_SESSION['student_first_login'])) {
+        header("Location: student_change_pin.php");
         exit();
     }
 }
@@ -576,7 +664,8 @@ function saveMarkingScheme($conn, $teacher_id, $class_id, $semester_id, $data) {
               component5_percentage = VALUES(component5_percentage)");
               
     if (!$stmt) {
-        return ['success' => false, 'message' => 'Query error: ' . mysqli_error($conn)];
+        error_log('Query error: ' . mysqli_error($conn));
+        return ['success' => false, 'message' => 'የመረጃ ቋት ስህተት ተከስቷል!'];
     }
     
     mysqli_stmt_bind_param($stmt, "iiisdsdsdsdsd", 
@@ -714,34 +803,125 @@ function getEthiopianMonthName($monthNumber) {
 // ATTENDANCE FUNCTIONS
 // ============================================
 
-function getAttendanceDaysForMonth($conn, $ethiopian_year, $ethiopian_month) {
-    $ethiopian_year = intval($ethiopian_year);
-    $ethiopian_month = intval($ethiopian_month);
-    
+/**
+ * attendance_days originally had UNIQUE(date_gregorian), which made
+ * per-class day overrides impossible (inserting one next to a global row
+ * violated the key and, with the DELETE already done, could 500).
+ * Migrate once to UNIQUE(date_gregorian, class_id) with class_id 0 =
+ * global (all classes). Safe to call repeatedly; DDL failures are
+ * swallowed so a TiDB DDL race degrades to the old behaviour, not a 500.
+ */
+function ensureTeacherClassUniqueKey($conn) {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    $exists = dbFetchOne($conn, "SHOW INDEX FROM `teacher_class` WHERE Key_name = 'unique_assignment'");
+    if ($exists) return;
+    $dup = dbFetchOne($conn, "SELECT COUNT(*) as cnt FROM (SELECT 1 FROM teacher_class GROUP BY teacher_id, class_id, semester_id, subject_id HAVING COUNT(*) > 1) d");
+    if (intval($dup['cnt'] ?? 0) === 0) {
+        @mysqli_query($conn, "ALTER TABLE `teacher_class` ADD UNIQUE KEY `unique_assignment` (teacher_id, class_id, semester_id, subject_id)");
+    }
+}
+
+function ensurePerformanceIndexes($conn) {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    $wanted = [
+        ['marks', 'idx_marks_teacher_sem_class', '(teacher_id, semester_id, class_id)'],
+        ['teacher_class', 'idx_tc_class_sem_teacher', '(class_id, semester_id, teacher_id)'],
+        ['students', 'idx_students_class_deleted', '(class_id, is_deleted)'],
+    ];
+    foreach ($wanted as [$table, $index, $cols]) {
+        $exists = dbFetchOne($conn, "SHOW INDEX FROM `$table` WHERE Key_name = ?", "s", [$index]);
+        if (!$exists) {
+            @mysqli_query($conn, "ALTER TABLE `$table` ADD INDEX `$index` $cols");
+        }
+    }
+}
+
+// Effective open/closed state for one class on one date: a per-class row
+// overrides the global (class_id 0/NULL) row; no row means open.
+function isSchoolDayOpen($conn, $date, $classId) {
+    ensureAttendanceDaysKey($conn);
+    $row = dbFetchOne(
+        $conn,
+        "SELECT is_school_day FROM attendance_days WHERE date_gregorian = ? AND (class_id = ? OR class_id IS NULL OR class_id = 0) ORDER BY (class_id = ?) DESC LIMIT 1",
+        "sii",
+        [$date, intval($classId), intval($classId)]
+    );
+    return !$row || intval($row['is_school_day']) === 1;
+}
+
+// Closed dates in a range for one class, honoring per-class overrides.
+function getClosedDatesForClass($conn, $from, $to, $classId) {
+    ensureAttendanceDaysKey($conn);
     $rows = dbFetchAll(
         $conn,
-        "SELECT * FROM attendance_days WHERE ethiopian_year = ? AND ethiopian_month = ? ORDER BY date_gregorian",
+        "SELECT date_gregorian, class_id, is_school_day FROM attendance_days WHERE date_gregorian BETWEEN ? AND ? AND (class_id = ? OR class_id IS NULL OR class_id = 0)",
+        "ssi",
+        [$from, $to, intval($classId)]
+    );
+    $byDate = [];
+    foreach ($rows as $r) {
+        $d = $r['date_gregorian'];
+        if (!isset($byDate[$d]) || intval($r['class_id']) === intval($classId)) {
+            $byDate[$d] = intval($r['is_school_day']);
+        }
+    }
+    $closed = [];
+    foreach ($byDate as $d => $open) {
+        if ($open === 0) $closed[] = $d;
+    }
+    return $closed;
+}
+
+function ensureAttendanceDaysKey($conn) {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    $idx = dbFetchAll($conn, "SHOW INDEX FROM attendance_days WHERE Key_name = 'unique_date'");
+    if (empty($idx)) return;
+    @dbExecute($conn, "UPDATE attendance_days SET class_id = 0 WHERE class_id IS NULL");
+    @dbExecute($conn, "ALTER TABLE attendance_days MODIFY class_id INT NOT NULL DEFAULT 0");
+    @dbExecute($conn, "ALTER TABLE attendance_days DROP INDEX unique_date, ADD UNIQUE KEY unique_date_class (date_gregorian, class_id)");
+}
+
+function getAttendanceDaysForMonth($conn, $ethiopian_year, $ethiopian_month) {
+    ensureAttendanceDaysKey($conn);
+    $ethiopian_year = intval($ethiopian_year);
+    $ethiopian_month = intval($ethiopian_month);
+
+    $rows = dbFetchAll(
+        $conn,
+        "SELECT * FROM attendance_days WHERE ethiopian_year = ? AND ethiopian_month = ? ORDER BY date_gregorian, class_id ASC",
         "ii",
         [$ethiopian_year, $ethiopian_month]
     );
-    
+
     $days = [];
     foreach ($rows as $row) {
-        $days[$row['date_gregorian']] = $row;
+        // Global row (class_id 0/NULL) wins the date slot; per-class rows
+        // must not silently overwrite it.
+        $is_global = empty($row['class_id']);
+        if (!isset($days[$row['date_gregorian']]) || $is_global) {
+            $days[$row['date_gregorian']] = $row;
+        }
     }
     return $days;
 }
 
 function markAttendanceDay($conn, $date, $is_school_day, $reason = null, $admin_id = 0) {
+    ensureAttendanceDaysKey($conn);
     $gregorian_date = date('Y-m-d', strtotime($date));
     $is_school = $is_school_day ? 1 : 0;
     $admin_id = intval($admin_id);
     
     $eth_date = getEthiopianDateFromGregorian($gregorian_date);
     
-    $stmt = mysqli_prepare($conn, "INSERT INTO attendance_days 
-              (date_gregorian, ethiopian_year, ethiopian_month, ethiopian_day, day_of_week, is_school_day, reason, created_by)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    $stmt = mysqli_prepare($conn, "INSERT INTO attendance_days
+              (date_gregorian, ethiopian_year, ethiopian_month, ethiopian_day, day_of_week, class_id, is_school_day, reason, created_by)
+              VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
               ON DUPLICATE KEY UPDATE
               is_school_day = VALUES(is_school_day),
               reason = VALUES(reason),
@@ -852,7 +1032,13 @@ function getNextSchoolDays($conn, $limit = 10) {
 // ============================================
 
 function getCurrentSemester($conn) {
-    return dbFetchOne($conn, "SELECT * FROM semesters WHERE status = 'active' LIMIT 1");
+    static $cached = null;
+    static $loaded = false;
+    if (!$loaded) {
+        $cached = dbFetchOne($conn, "SELECT * FROM semesters WHERE status = 'active' LIMIT 1");
+        $loaded = true;
+    }
+    return $cached;
 }
 
 function getCurrentAcademicYear($conn) {
@@ -987,7 +1173,7 @@ function createNotification($conn, $title, $message, $targets = [], $priority = 
             $pushData = [
                 'title' => $title,
                 'body' => $message,
-                'url' => $relatedPage ?: '/exam/notifications.php'
+                'url' => $relatedPage ?: (BASE_URL . 'notifications.php')
             ];
             if (!empty($normTargets)) {
                 foreach ($normTargets as $t) {
@@ -1013,37 +1199,55 @@ function createNotification($conn, $title, $message, $targets = [], $priority = 
  * division. Simple resolution - checked against the user's current
  * assignments, not a live "your class changed division" edge case.
  */
-function getNotificationsForUser($conn, $userId, $unreadOnly = false, $limit = 50) {
+function ensureNotificationReadsStudentColumn($conn) {
+    static $checked = false;
+    if ($checked || !$conn) return;
+    $checked = true;
+    $chk = @dbFetchOne($conn, "SHOW COLUMNS FROM notification_reads LIKE 'is_student'");
+    if (!$chk) {
+        @dbExecute($conn, "ALTER TABLE notification_reads ADD COLUMN is_student TINYINT(1) NOT NULL DEFAULT 0");
+    }
+}
+
+function getNotificationsForUser($conn, $userId, $unreadOnly = false, $limit = 50, $isStudent = false) {
     $limit = (int)$limit;
     $userId = (int)$userId;
-    
-    // Get user's role to determine which class lookups to apply
-    $user = dbFetchOne($conn, "SELECT role FROM users WHERE id = ?", "i", [$userId]);
-    $userRole = $user['role'] ?? '';
-    
+    ensureNotificationReadsStudentColumn($conn);
+    $isStudentFlag = $isStudent ? 1 : 0;
+
+    // Resolve the caller's role. Students and staff live in separate id
+    // namespaces (students.id vs users.id overlap), so a student caller must
+    // never be resolved through the users table.
+    $userRole = '';
     $studentClassId = null;
-    if (empty($userRole)) {
-        // Check if student caller
-        $student = dbFetchOne($conn, "SELECT class_id FROM students WHERE id = ?", "i", [$userId]);
-        if ($student) {
-            $userRole = 'student';
-            $studentClassId = $student['class_id'];
-        }
-    } elseif ($userRole === 'student') {
+    if ($isStudent) {
+        $userRole = 'student';
         $student = dbFetchOne($conn, "SELECT class_id FROM students WHERE id = ?", "i", [$userId]);
         $studentClassId = $student['class_id'] ?? null;
+    } else {
+        $user = dbFetchOne($conn, "SELECT role FROM users WHERE id = ?", "i", [$userId]);
+        $userRole = $user['role'] ?? '';
+        if (empty($userRole)) {
+            // Unknown staff id: fall back to untargeted notices only
+            $userRole = 'unknown';
+        }
     }
-    
+
     $sql = "SELECT DISTINCT n.*, (r.id IS NOT NULL) AS is_read
             FROM notifications n
-            LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = ?
+            LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = ? AND r.is_student = ?
             LEFT JOIN notification_targets t ON t.notification_id = n.id
             WHERE (
-                t.id IS NULL
+                t.id IS NULL";
+
+    $params = [$userId, $isStudentFlag];
+
+    if (!$isStudent) {
+        $sql .= "
                 OR t.user_id = ?";
-    
-    $params = [$userId, $userId];
-    
+        $params[] = $userId;
+    }
+
     // Add role-specific class lookups
     if ($userRole === 'teacher') {
         $sql .= " OR t.class_id IN (SELECT class_id FROM teacher_class WHERE teacher_id = ?)";
@@ -1066,17 +1270,28 @@ function getNotificationsForUser($conn, $userId, $unreadOnly = false, $limit = 5
     return dbFetchAll($conn, $sql, str_repeat('i', count($params)), $params);
 }
 
-function markNotificationRead($conn, $notificationId, $userId) {
+function markNotificationRead($conn, $notificationId, $userId, $isStudent = false) {
+    ensureNotificationReadsStudentColumn($conn);
+    $isStudentFlag = $isStudent ? 1 : 0;
+    $existing = dbFetchOne(
+        $conn,
+        "SELECT id FROM notification_reads WHERE notification_id = ? AND user_id = ? AND is_student = ?",
+        "iii",
+        [$notificationId, $userId, $isStudentFlag]
+    );
+    if ($existing) {
+        return dbExecute($conn, "UPDATE notification_reads SET read_at = NOW() WHERE id = ?", "i", [intval($existing['id'])]);
+    }
     return dbExecute(
         $conn,
-        "INSERT INTO notification_reads (notification_id, user_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE read_at = NOW()",
-        "ii",
-        [$notificationId, $userId]
+        "INSERT INTO notification_reads (notification_id, user_id, is_student) VALUES (?, ?, ?)",
+        "iii",
+        [$notificationId, $userId, $isStudentFlag]
     );
 }
 
-function getUnreadNotificationCount($conn, $userId) {
-    $rows = getNotificationsForUser($conn, $userId, true, 200);
+function getUnreadNotificationCount($conn, $userId, $isStudent = false) {
+    $rows = getNotificationsForUser($conn, $userId, true, 200, $isStudent);
     return count($rows);
 }
 
@@ -1087,15 +1302,9 @@ function getOrCreateOfflineToken($conn, $userId, $role) {
     $userId = intval($userId);
     if (!$userId) return null;
 
-    $existing = dbFetchOne(
-        $conn,
-        "SELECT token FROM auth_tokens WHERE user_id = ? AND role = ? AND revoked = 0 AND expires_at > NOW() ORDER BY expires_at DESC LIMIT 1",
-        "is",
-        [$userId, $role]
-    );
-    if ($existing && !empty($existing['token'])) {
-        return $existing['token'];
-    }
+    // Tokens are stored hashed, so an existing raw token can never be
+    // re-issued: revoke older ones and mint a fresh token each time.
+    dbExecute($conn, "UPDATE auth_tokens SET revoked = 1 WHERE user_id = ? AND role = ? AND revoked = 0", "is", [$userId, $role]);
 
     $token = bin2hex(random_bytes(32));
     $expiresAt = date('Y-m-d H:i:s', strtotime('+30 days'));
@@ -1103,7 +1312,7 @@ function getOrCreateOfflineToken($conn, $userId, $role) {
         $conn,
         "INSERT INTO auth_tokens (user_id, token, role, expires_at) VALUES (?, ?, ?, ?)",
         "isss",
-        [$userId, $token, $role, $expiresAt]
+        [$userId, hash('sha256', $token), $role, $expiresAt]
     );
     return $ok ? $token : null;
 }
@@ -1244,18 +1453,27 @@ function seedOfficialCalendar2019($conn = null) {
         ]
     ];
     
+    // created_by must reference a real user (FK): use the signed-in admin,
+    // else the first active admin account.
+    $creator_id = intval($_SESSION['user_id'] ?? 0);
+    if (!$creator_id) {
+        $adm = dbFetchOne($conn, "SELECT id FROM users WHERE role = 'admin' AND status = 'active' ORDER BY id LIMIT 1");
+        $creator_id = $adm ? intval($adm['id']) : 0;
+    }
+    if (!$creator_id) return 0;
+
     $inserted = 0;
     foreach ($events as $ev) {
         $chk = dbFetchOne($conn, "SELECT id FROM calendar_events WHERE title = ? AND ethiopian_year = ? AND is_deleted = 0", "si", [$ev['title'], $ev['ey']]);
         if (!$chk) {
             $gdate = ethiopianToGregorian($ev['ey'], $ev['em'], $ev['ed']);
-            dbExecute(
+            $ok = dbExecute(
                 $conn,
-                "INSERT INTO calendar_events (title, description, event_type, event_date, ethiopian_year, ethiopian_month, ethiopian_day, priority, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
-                "ssssiiis",
-                [$ev['title'], $ev['desc'], $ev['type'], $gdate, $ev['ey'], $ev['em'], $ev['ed'], $ev['priority']]
+                "INSERT INTO calendar_events (title, description, event_type, event_date, ethiopian_year, ethiopian_month, ethiopian_day, priority, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "ssssiiisi",
+                [$ev['title'], $ev['desc'], $ev['type'], $gdate, $ev['ey'], $ev['em'], $ev['ed'], $ev['priority'], $creator_id]
             );
-            $inserted++;
+            if ($ok) $inserted++;
         }
     }
     return $inserted;

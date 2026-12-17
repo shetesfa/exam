@@ -887,10 +887,10 @@ function getSubjectIcon($name) {
                             <button type="button" class="btn-modern btn-gold" onclick="openAddChapterModal()">
                                 ➕ አዲስ ምዕራፍ
                             </button>
-                            <button type="button" class="btn-modern btn-brown" onclick="openRenameSubjectModal('<?php echo htmlspecialchars($selectedSubject, ENT_QUOTES); ?>')">
+                            <button type="button" class="btn-modern btn-brown" onclick="openRenameSubjectModal(<?php echo json_encode($selectedSubject, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)">
                                 ✏️ የመጽሐፍ ስም ቀይር
                             </button>
-                            <button type="button" class="btn-modern btn-outline-danger" onclick="deleteSubject('<?php echo htmlspecialchars($selectedSubject, ENT_QUOTES); ?>')">
+                            <button type="button" class="btn-modern btn-outline-danger" onclick="deleteSubject(this, <?php echo json_encode($selectedSubject, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)">
                                 🗑️ መጽሐፉን ሰርዝ
                             </button>
                         </div>
@@ -916,13 +916,13 @@ function getSubjectIcon($name) {
                                     <span class="chapter-topic-badge"><?php echo count($topicList); ?> ንዑስ ርዕሶች</span>
                                 </div>
                                 <div class="chapter-header-actions" onclick="event.stopPropagation()">
-                                    <button type="button" class="btn-sm-action" onclick="openAddSubtopicModal('<?php echo htmlspecialchars($chapterTitle, ENT_QUOTES); ?>')">
+                                    <button type="button" class="btn-sm-action" onclick="openAddSubtopicModal(<?php echo json_encode($chapterTitle, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)">
                                         ➕ ርዕስ ጨምር
                                     </button>
-                                    <button type="button" class="btn-sm-action" onclick="openRenameChapterModal('<?php echo htmlspecialchars($chapterTitle, ENT_QUOTES); ?>')">
+                                    <button type="button" class="btn-sm-action" onclick="openRenameChapterModal(<?php echo json_encode($chapterTitle, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)">
                                         ✏️ አርም
                                     </button>
-                                    <button type="button" class="btn-sm-action" style="color:var(--error-red);" onclick="deleteChapter('<?php echo htmlspecialchars($chapterTitle, ENT_QUOTES); ?>')">
+                                    <button type="button" class="btn-sm-action" style="color:var(--error-red);" onclick="deleteChapter(this, <?php echo json_encode($chapterTitle, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)">
                                         🗑️ ሰርዝ
                                     </button>
                                 </div>
@@ -938,7 +938,7 @@ function getSubjectIcon($name) {
                                         <button type="button" class="btn-sm-action" onclick="openEditSubtopicModal(<?php echo $tp['id']; ?>, '<?php echo htmlspecialchars($tp['sub_topic_name'], ENT_QUOTES); ?>')">
                                             ✏️ አርም
                                         </button>
-                                        <button type="button" class="btn-sm-action" style="color:var(--error-red);" onclick="deleteSubtopic(<?php echo $tp['id']; ?>)">
+                                        <button type="button" class="btn-sm-action" style="color:var(--error-red);" onclick="deleteSubtopic(this, <?php echo $tp['id']; ?>)">
                                             🗑️ ሰርዝ
                                         </button>
                                     </div>
@@ -1212,8 +1212,8 @@ function getSubjectIcon($name) {
     function handleEditSubtopic(e) { e.preventDefault(); submitFormAjax(e.target, 'editSubtopicModal'); }
 
     // Direct Deletion Helpers with Confirmations
-    async function deleteSubject(subjectName) {
-        if (!confirm(`«${subjectName}» የተሰኘውን መጽሐፍ እና በእርሱ ስር ያሉ ምዕራፎችንና ርዕሶችን በሙሉ መሰረዝ ይፈልጋሉ? ይህ ከተሰረዘ በኋላ አይመለስም!`)) {
+    async function deleteSubject(btn, subjectName) {
+        if (!armThen(btn, `«${subjectName}» ይሰረዝ? አይመለስም! እንደገና ይጫኑ`)) {
             return;
         }
         const fd = new FormData();
@@ -1236,8 +1236,8 @@ function getSubjectIcon($name) {
         }
     }
 
-    async function deleteChapter(chapterName) {
-        if (!confirm(`«${chapterName}» የተሰኘውን ምዕራፍ እና በስሩ ያሉትን ንዑሳን ርዕሶች መሰረዝ ይፈልጋሉ?`)) {
+    async function deleteChapter(btn, chapterName) {
+        if (!armThen(btn, `«${chapterName}» ይሰረዝ? እንደገና ይጫኑ`)) {
             return;
         }
         const fd = new FormData();
@@ -1261,8 +1261,8 @@ function getSubjectIcon($name) {
         }
     }
 
-    async function deleteSubtopic(topicId) {
-        if (!confirm('ይህንን ንዑስ ርዕስ መሰረዝ ይፈልጋሉ?')) {
+    async function deleteSubtopic(btn, topicId) {
+        if (!armThen(btn, 'ርዕሱ ይሰረዝ? እንደገና ይጫኑ')) {
             return;
         }
         const fd = new FormData();
@@ -1295,5 +1295,33 @@ function getSubjectIcon($name) {
         }
     });
     </script>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>

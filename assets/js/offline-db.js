@@ -142,12 +142,14 @@ const OfflineDB = {
             return { success: false, message: 'የተጠቃሚ ስም በዚህ መሳሪያ ላይ ከተቀመጠው ጋር አልተዛመደም።' };
         }
 
-        // Verify password if cached and non-empty password provided
-        if (cached.pwdHash && password) {
-            const enteredHash = await hashPassword(password);
-            if (enteredHash && enteredHash !== cached.pwdHash) {
-                return { success: false, message: 'የተሳሳተ የይለፍ ቃል!' };
-            }
+        // Offline login always requires the cached password hash: a cache
+        // entry without one (or a missing password) must never authenticate.
+        if (!cached.pwdHash || !password) {
+            return { success: false, message: 'እባክዎ ኢንተርኔት አገናኝተው እንደገና ይግቡ።' };
+        }
+        const enteredHash = await hashPassword(password);
+        if (!enteredHash || enteredHash !== cached.pwdHash) {
+            return { success: false, message: 'የተሳሳተ የይለፍ ቃል!' };
         }
 
         if (cached.expiresAt && new Date(cached.expiresAt) < new Date()) {

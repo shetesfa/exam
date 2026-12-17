@@ -1,6 +1,7 @@
 <?php
 require_once 'db.php';
 requireTeacher();
+ensurePerformanceIndexes($conn);
 
 $user_id = intval($_SESSION['user_id'] ?? 0);
 $user_name = $_SESSION['user_name'] ?? '';
@@ -73,8 +74,9 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === 'get_teachers') {
               AND u.role = 'teacher'
               ORDER BY u.name";
     
+    session_write_close();
     $teachers_list = dbFetchAll($conn, $query, "ii", [$class_id, $semester_id]);
-    
+
     echo json_encode(['success' => true, 'teachers' => $teachers_list]);
     exit();
 }
@@ -135,6 +137,8 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === 'get_marks') {
         ];
     }
     
+    session_write_close();
+
     // Get students with marks
     $marks_query = "SELECT s.id, s.name, s.parent_phone,
                     COALESCE(m.assignment, 0) as assignment,
@@ -151,12 +155,11 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === 'get_marks') {
                     ORDER BY s.name";
     
     $students = dbFetchAll($conn, $marks_query, "iii", [$teacher_id, $semester_id, $class_id]);
-    
-    // Get teacher name
-    $teacher_info = dbFetchOne($conn, "SELECT name FROM users WHERE id = ?", "i", [$teacher_id]) ?: ['name' => 'Unknown'];
-    
-    // Get class name
-    $class_info = dbFetchOne($conn, "SELECT name FROM classes WHERE id = ?", "i", [$class_id]) ?: ['name' => 'Unknown'];
+
+    // Teacher + class names in one round trip
+    $info = dbFetchOne($conn, "SELECT (SELECT name FROM users WHERE id = ?) as teacher_name, (SELECT name FROM classes WHERE id = ?) as class_name", "ii", [$teacher_id, $class_id]) ?: [];
+    $teacher_info = ['name' => $info['teacher_name'] ?? 'Unknown'];
+    $class_info = ['name' => $info['class_name'] ?? 'Unknown'];
     
     echo json_encode([
         'success' => true,
@@ -759,7 +762,7 @@ $nav_active = 'teacher_marks_viewer';
 
         const isAdmin = <?php echo $is_admin ? 'true' : 'false'; ?>;
         const loggedInTeacherId = <?php echo $user_id; ?>;
-        const loggedInTeacherName = <?php echo json_encode($user_name, JSON_UNESCAPED_UNICODE); ?>;
+        const loggedInTeacherName = <?php echo json_encode($user_name, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 
         function selectTeacherClass(btn, classId) {
             document.querySelectorAll('.class-tab').forEach(b => b.classList.remove('active'));
@@ -892,7 +895,7 @@ $nav_active = 'teacher_marks_viewer';
         // Auto-load marks on page load for teachers
         document.addEventListener('DOMContentLoaded', function() {
             <?php if (!$is_admin && !empty($teacher_classes) && $selected_class_id): ?>
-                loadMarks(<?php echo $user_id; ?>, <?php echo json_encode($user_name, JSON_UNESCAPED_UNICODE); ?>, <?php echo $selected_class_id; ?>);
+                loadMarks(<?php echo $user_id; ?>, <?php echo json_encode($user_name, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>, <?php echo $selected_class_id; ?>);
             <?php endif; ?>
         });
 

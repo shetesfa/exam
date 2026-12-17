@@ -150,14 +150,8 @@ if ($selected_class_id > 0 && !empty($eth_month_days)) {
     $first_date = $eth_month_days[0]['greg_date'];
     $last_date = $eth_month_days[count($eth_month_days)-1]['greg_date'];
     
-    $cd_rows = dbFetchAll(
-        $conn,
-        "SELECT date_gregorian FROM attendance_days WHERE date_gregorian BETWEEN ? AND ? AND is_school_day = 0 AND (class_id IS NULL OR class_id = ?)",
-        "ssi",
-        [$first_date, $last_date, $selected_class_id]
-    );
-    foreach ($cd_rows as $row) {
-        $closed_days[$row['date_gregorian']] = true;
+    foreach (getClosedDatesForClass($conn, $first_date, $last_date, $selected_class_id) as $cd) {
+        $closed_days[$cd] = true;
     }
 }
 
@@ -216,6 +210,10 @@ if (!empty($students) && !empty($eth_month_days)) {
 // AJAX save attendance
 if (isset($_POST['ajax_save_attendance'])) {
     header('Content-Type: application/json');
+    if (!verifyCsrfToken($_POST['csrf_token'] ?? '')) {
+        echo json_encode(['success' => false, 'message' => 'csrf_failed']);
+        exit();
+    }
     $student_id = intval($_POST['student_id'] ?? 0);
     $class_id = intval($_POST['class_id'] ?? 0);
     $date = trim($_POST['attendance_date'] ?? '');
@@ -268,13 +266,7 @@ if (isset($_POST['ajax_save_attendance'])) {
         }
     }
     
-    $day_check = dbFetchOne(
-        $conn,
-        "SELECT id FROM attendance_days WHERE date_gregorian = ? AND is_school_day = 0 AND (class_id IS NULL OR class_id = ?) LIMIT 1",
-        "si",
-        [$date, $class_id]
-    );
-    if ($day_check) {
+    if (!isSchoolDayOpen($conn, $date, $class_id)) {
         echo json_encode(['success' => false, 'message' => 'closed']);
         exit();
     }
@@ -678,6 +670,7 @@ $nav_active = 'dashboard_attendance';
             // STEP 2: Try server
             const fd = new FormData();
             fd.append('ajax_save_attendance', '1');
+            fd.append('csrf_token', '<?php echo generateCsrfToken(); ?>');
             fd.append('student_id', studentId);
             fd.append('class_id', classId);
             fd.append('attendance_date', date);
@@ -757,6 +750,7 @@ $nav_active = 'dashboard_attendance';
             // STEP 2: Try to push to server
             const fd = new FormData();
             fd.append('ajax_save_attendance', '1');
+            fd.append('csrf_token', '<?php echo generateCsrfToken(); ?>');
             fd.append('student_id', studentId);
             fd.append('class_id', classId);
             fd.append('attendance_date', date);

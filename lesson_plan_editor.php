@@ -12,7 +12,7 @@ if (!isAdmin() && function_exists('teacherCanCreatePlan') && !teacherCanCreatePl
 }
 $my_classes = getTeacherClasses($conn, $teacher_id, $semester_id);
 if (empty($my_classes) && isAdmin()) {
-    $my_classes = dbFetchAll($conn, "SELECT c.id as class_id, c.id, c.name as class_name, '' as assigned_subject_name FROM classes c WHERE c.id BETWEEN 7 AND 12 ORDER BY c.id ASC");
+    $my_classes = dbFetchAll($conn, "SELECT c.id as class_id, c.id, c.name as class_name, '' as assigned_subject_name FROM classes c ORDER BY c.id ASC");
 }
 
 // Group teacher classes and map any assigned subjects
@@ -74,6 +74,8 @@ function savePlanVersionSnapshot($conn, $planId, $changedBy, $reason = 'edit') {
         "iisis",
         [$planId, $current['version'], json_encode($current, JSON_UNESCAPED_UNICODE), $changedBy, $reason]
     );
+    // Retention: keep only the newest 20 snapshots per plan
+    dbExecute($conn, "DELETE FROM lesson_plan_versions WHERE lesson_plan_id = ? AND id NOT IN (SELECT id FROM (SELECT id FROM lesson_plan_versions WHERE lesson_plan_id = ? ORDER BY id DESC LIMIT 20) keep_ids)", "ii", [$planId, $planId]);
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -134,8 +136,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if (!$photoPath && !empty($_POST['uploaded_paper_photo_path'])) {
                     $cand = trim($_POST['uploaded_paper_photo_path']);
-                    if (strpos($cand, 'uploads/lesson_plans/') === 0 && file_exists($cand)) {
-                        $photoPath = $cand;
+                    // Containment check: the resolved path must stay inside uploads/lesson_plans/
+                    $base_dir = realpath(__DIR__ . '/uploads/lesson_plans');
+                    $real = $base_dir ? realpath(__DIR__ . '/' . $cand) : false;
+                    if ($base_dir && $real && strpos($real, $base_dir . DIRECTORY_SEPARATOR) === 0 && is_file($real)) {
+                        $photoPath = 'uploads/lesson_plans/' . basename($real);
                     }
                 }
 
@@ -1492,12 +1497,12 @@ async function handleOcrUpload(input) {
 }
 
 // Curriculum & Form Management
-const teacherClassesMap = <?php echo json_encode($teacher_classes_map, JSON_UNESCAPED_UNICODE); ?>;
-const curriculumSubjectsByGrade = <?php echo json_encode($curriculumSubjectsByGrade, JSON_UNESCAPED_UNICODE); ?>;
-const allSystemSubjects = <?php echo json_encode($allSystemSubjects, JSON_UNESCAPED_UNICODE); ?>;
-let currentEditingSubject = <?php echo json_encode($saved_subject, JSON_UNESCAPED_UNICODE); ?>;
-let currentEditingChapter = <?php echo json_encode($editing_plan['chapter'] ?? '', JSON_UNESCAPED_UNICODE); ?>;
-let currentEditingSubTopic = <?php echo json_encode($editing_plan['sub_topic'] ?? ($editing_plan['topic'] ?? ''), JSON_UNESCAPED_UNICODE); ?>;
+const teacherClassesMap = <?php echo json_encode($teacher_classes_map, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+const curriculumSubjectsByGrade = <?php echo json_encode($curriculumSubjectsByGrade, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+const allSystemSubjects = <?php echo json_encode($allSystemSubjects, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+let currentEditingSubject = <?php echo json_encode($saved_subject, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+let currentEditingChapter = <?php echo json_encode($editing_plan['chapter'] ?? '', JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+let currentEditingSubTopic = <?php echo json_encode($editing_plan['sub_topic'] ?? ($editing_plan['topic'] ?? ''), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 let curriculumTree = {};
 let isCustomMode = false;
 let isCustomSubjectMode = false;

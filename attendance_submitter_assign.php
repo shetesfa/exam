@@ -58,7 +58,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $name = trim($_POST['submitter_name'] ?? '');
             $username = trim($_POST['submitter_username'] ?? '');
             $phone = trim($_POST['submitter_phone'] ?? '');
-            $password = password_hash('123', PASSWORD_DEFAULT);
+            $one_time_password = generateOneTimePassword();
+            $password = password_hash($one_time_password, PASSWORD_DEFAULT);
             
             if (empty($name) || empty($username)) {
                 $error = "እባክዎ ሙሉ ስም እና የተጠቃሚ ስም ያስገቡ!";
@@ -76,7 +77,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         [$name, $username, $phone, $password]
                     );
                     if ($created) {
-                        $message = "አዲስ የክፍል ጸሐፊ በትክክል ተመዝግቧል! የመጀመሪያ የይለፍ ቃል: 123";
+                        $message = "አዲስ የክፍል ጸሐፊ በትክክል ተመዝግቧል! የአንድ ጊዜ የይለፍ ቃል: $one_time_password (ለጸሐፊው ይስጡት — በመጀመሪያ መግቢያ ይቀይራል)";
                     } else {
                         $error = "ስህተት ተከስቷል!";
                     }
@@ -557,7 +558,7 @@ $nav_active = 'attendance_submitter_assign';
                     <div>
                         <span class="submitter-tag">
                             👤 <?php echo htmlspecialchars($assignment['submitter_name']); ?>
-                            <form method="POST" style="display: inline; margin-left: 8px;" onsubmit="return confirm('ምደባውን ማስወገድ እርግጠኛ ነዎት?')">
+                            <form method="POST" style="display: inline; margin-left: 8px;" onsubmit="return twoTapConfirm(this)" data-arm-text="ምደባው ይወገድ? እንደገና ይጫኑ">
                                 <?php echo csrfField(); ?>
                                 <input type="hidden" name="assignment_id" value="<?php echo $assignment['id']; ?>">
                                 <button type="submit" name="remove" style="background:none; border:none; color:var(--error-red); cursor:pointer; font-size:14px;">✕</button>
@@ -651,7 +652,7 @@ $nav_active = 'attendance_submitter_assign';
                         ➕ አዲስ የክፍል ጸሐፊ መዝግብ
                     </button>
                     <small style="display:block; margin-top:8px; color:#666;">
-                        💡 ነባሪ የይለፍ ቃል: <strong>123</strong> (ተጠቃሚው መጀመሪያ ሲገባ ይቀይረዋል)
+                        💡 የአንድ ጊዜ የይለፍ ቃል በራስ-ሰር ይፈጠራል (ተጠቃሚው መጀመሪያ ሲገባ ይቀይረዋል)
                     </small>
                 </form>
             </div>
@@ -659,6 +660,37 @@ $nav_active = 'attendance_submitter_assign';
 
         <?php endif; ?>
     </div>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+// Two-tap confirm: first tap arms the button with the question, second tap
+// (within 5 seconds) executes, then it auto-disarms. Replaces native
+// confirm() dialogs, which automated browsers auto-cancel.
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>

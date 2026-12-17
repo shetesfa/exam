@@ -68,7 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // Get current academic year
 $current_year_query = "SELECT * FROM academic_years WHERE status = 'active' LIMIT 1";
-$current_year_result = mysqli_query($conn, $current_year_query);
+$current_year_result = mysqli_query($conn, $current_year_query); if (!$current_year_result) { $current_year_result = mysqli_query($conn, "SELECT 1 AS id WHERE 0"); }
 $current_year = mysqli_fetch_assoc($current_year_result);
 $current_ethiopian_year = $current_year ? $current_year['ethiopian_year'] : 2017;
 
@@ -85,7 +85,7 @@ $classes_query = "SELECT c.*,
                   LEFT JOIN teacher_class tc ON c.id = tc.class_id
                   GROUP BY c.id, g.name_am, g.level_number, d.code, d.name_am, d.sort_order
                   ORDER BY d.sort_order, g.level_number, c.name";
-$classes = mysqli_query($conn, $classes_query);
+$classes = mysqli_query($conn, $classes_query); if (!$classes) { $classes = mysqli_query($conn, "SELECT 1 AS id WHERE 0"); }
 
 // Get all teacher assignments organized by class and year
 $all_class_teachers_query = "SELECT tc.*, 
@@ -100,7 +100,7 @@ $all_class_teachers_query = "SELECT tc.*,
                               JOIN users u ON tc.teacher_id = u.id
                               JOIN semesters s ON tc.semester_id = s.id
                               ORDER BY s.ethiopian_year DESC, s.semester_number DESC, u.name";
-$all_class_teachers = mysqli_query($conn, $all_class_teachers_query);
+$all_class_teachers = mysqli_query($conn, $all_class_teachers_query); if (!$all_class_teachers) { $all_class_teachers = mysqli_query($conn, "SELECT 1 AS id WHERE 0"); }
 $class_teacher_history = [];
 if ($all_class_teachers) {
     while($asg = mysqli_fetch_assoc($all_class_teachers)) {
@@ -124,7 +124,7 @@ if ($all_class_teachers) {
 $grades_by_division = [];
 $grades_res = mysqli_query($conn, "SELECT g.id, g.name_am, g.level_number, d.name_am AS division_name, d.sort_order
                                     FROM grades g JOIN divisions d ON g.division_id = d.id
-                                    ORDER BY d.sort_order, g.level_number");
+                                    ORDER BY d.sort_order, g.level_number"); if (!$grades_res) { $grades_res = mysqli_query($conn, "SELECT 1 AS id WHERE 0"); }
 if ($grades_res) {
     while ($g = mysqli_fetch_assoc($grades_res)) {
         $grades_by_division[$g['division_name']][] = $g;
@@ -1227,7 +1227,7 @@ $nav_active = 'manage_classes';
                             </button>
                             <?php if($student_count == 0): ?>
                             <form method="POST" style="display: inline;" 
-                                  onsubmit="return confirm('እርግጠኛ ነዎት ክፍል [<?php echo htmlspecialchars(addslashes($class_name), ENT_QUOTES); ?>] መሰረዝ ይፈልጋሉ? ይህ ክዋኔ ሊቀለበስ አይችልም!')">
+                                  onsubmit="return twoTapConfirm(this)" data-arm-text="<?php echo htmlspecialchars('ክፍል [' . $class_name . '] ይሰረዝ? ሊቀለበስ አይችልም! እንደገና ይጫኑ', ENT_QUOTES, 'UTF-8'); ?>">
                                 <?php echo csrfField(); ?>
                                 <input type="hidden" name="class_id" value="<?php echo $class_id; ?>">
                                 <button type="submit" name="delete_class" class="btn-delete">
@@ -1394,6 +1394,37 @@ $nav_active = 'manage_classes';
             }
         }
     </script>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+// Two-tap confirm: first tap arms the button with the question, second tap
+// (within 5 seconds) executes, then it auto-disarms. Replaces native
+// confirm() dialogs, which automated browsers auto-cancel.
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>

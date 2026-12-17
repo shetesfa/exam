@@ -5,6 +5,7 @@ if (!isLoggedIn() && !isStudent()) {
     header("Location: index.php");
     exit();
 }
+if (isLoggedIn()) enforceFirstLoginChange();
 
 $user_id = intval($_SESSION['user_id'] ?? 0);
 $role = $_SESSION['role'] ?? '';
@@ -407,7 +408,12 @@ $attendance_rows = dbFetchAll(
 $attendance_by_date = [];
 foreach ($attendance_rows as $ar) {
     $gdate = $ar['date_gregorian'];
-    if (!isset($attendance_by_date[$gdate]) || !empty($ar['class_id'])) {
+    $row_class = intval($ar['class_id'] ?? 0);
+    $is_global = ($row_class === 0);
+    $is_mine = in_array($row_class, array_map('intval', $my_class_ids), true);
+    // The viewer's own class override wins; otherwise the global row.
+    // (Admins have no class list and see the global row.)
+    if ($is_mine || ($is_global && !isset($attendance_by_date[$gdate]))) {
         $attendance_by_date[$gdate] = $ar;
     }
 }

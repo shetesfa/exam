@@ -2,11 +2,15 @@
 require_once 'db.php';
 ensureExamTablesExist($conn);
 
-// Authentication check
-if (empty($_SESSION['user_id']) && empty($_SESSION['role']) && empty($_SESSION['student_id'])) {
+// Authentication check: exam papers and answer keys are staff-only.
+// Students must never reach this page (it can render the answer key).
+if (empty($_SESSION['user_id']) || !in_array(($_SESSION['role'] ?? ''), ['admin', 'teacher'], true)) {
     header("Location: index.php");
     exit();
 }
+$viewer_id = intval($_SESSION['user_id']);
+$viewer_is_admin = (($_SESSION['role'] ?? '') === 'admin');
+enforceFirstLoginChange();
 
 $exam_id = intval($_GET['id'] ?? 0);
 if ($exam_id <= 0) {
@@ -25,6 +29,12 @@ $exam = dbFetchOne($conn,
 
 if (!$exam) {
     die("ይህ ፈተና በሲስተሙ ውስጥ አልተገኘም!");
+}
+
+// Ownership: admins may print/review any exam; teachers only their own.
+if (!$viewer_is_admin && intval($exam['teacher_id']) !== $viewer_id) {
+    http_response_code(403);
+    die("ይህን ፈተና የማየት ፈቃድ የለዎትም!");
 }
 
 // Fetch questions

@@ -1,6 +1,7 @@
 <?php
 require_once 'db.php';
 requireAdmin();
+ensureTeacherClassUniqueKey($conn);
 
 $message = '';
 $error = '';
@@ -69,11 +70,11 @@ $all_subjects = getSubjects($conn);
 
 // Get all teachers
 $teachers_query = "SELECT * FROM users WHERE role='teacher' ORDER BY name";
-$teachers = mysqli_query($conn, $teachers_query);
+$teachers = mysqli_query($conn, $teachers_query); if (!$teachers) { $teachers = mysqli_query($conn, "SELECT 1 AS id WHERE 0"); }
 
 // Get all classes - this will show ALL classes even if no assignments
 $classes_query = "SELECT * FROM classes ORDER BY name";
-$classes = mysqli_query($conn, $classes_query);
+$classes = mysqli_query($conn, $classes_query); if (!$classes) { $classes = mysqli_query($conn, "SELECT 1 AS id WHERE 0"); }
 
 // Get all assignments for current semester with subject
 $assignments_list = dbFetchAll(
@@ -1027,7 +1028,7 @@ $nav_active = 'manage_assignments';
                                     <?php endif; ?>
                                 </div>
                                 <form method="POST" style="display: inline;" 
-                                      onsubmit="return confirm('መምህሩን ከዚህ ክፍል ማስወገድ እርግጠኛ ነዎት?')">
+                                      onsubmit="return twoTapConfirm(this)" data-arm-text="መምህሩ ይወገድ? እንደገና ይጫኑ">
                                     <?php echo csrfField(); ?>
                                     <input type="hidden" name="assignment_id" value="<?php echo $teacher['id']; ?>">
                                     <button type="submit" name="remove_assignment" class="remove-btn" title="አስወግድ">✕</button>
@@ -1168,6 +1169,37 @@ $nav_active = 'manage_assignments';
         </div>
         <?php endif; ?>
     </div>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+// Two-tap confirm: first tap arms the button with the question, second tap
+// (within 5 seconds) executes, then it auto-disarms. Replaces native
+// confirm() dialogs, which automated browsers auto-cancel.
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>

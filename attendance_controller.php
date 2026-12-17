@@ -66,28 +66,14 @@ $closed_days_class = [];
 if (!empty($month_days)) {
     $first_date = $month_days[0]['greg_date'];
     $last_date = $month_days[count($month_days)-1]['greg_date'];
-    
-    // Global closed days
-    $cd_rows = dbFetchAll(
-        $conn,
-        "SELECT date_gregorian FROM attendance_days WHERE date_gregorian BETWEEN ? AND ? AND is_school_day = 0 AND class_id IS NULL",
-        "ss",
-        [$first_date, $last_date]
-    );
-    foreach ($cd_rows as $row) {
-        $closed_days_global[$row['date_gregorian']] = true;
-    }
-    
-    // Per-class closed days
+
     if ($filter_class > 0) {
-        $cd_rows2 = dbFetchAll(
-            $conn,
-            "SELECT date_gregorian FROM attendance_days WHERE date_gregorian BETWEEN ? AND ? AND is_school_day = 0 AND class_id = ?",
-            "ssi",
-            [$first_date, $last_date, $filter_class]
-        );
-        foreach ($cd_rows2 as $row) {
-            $closed_days_class[$row['date_gregorian']] = true;
+        foreach (getClosedDatesForClass($conn, $first_date, $last_date, $filter_class) as $cd) {
+            $closed_days_class[$cd] = true;
+        }
+    } else {
+        foreach (getClosedDatesForClass($conn, $first_date, $last_date, 0) as $cd) {
+            $closed_days_global[$cd] = true;
         }
     }
 }

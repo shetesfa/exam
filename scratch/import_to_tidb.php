@@ -2,19 +2,39 @@
 /**
  * scratch/import_to_tidb.php
  * Automated SQL Importer to TiDB Cloud Serverless
- * Usage: php scratch/import_to_tidb.php <host> <user> <pass> [port] [dbname]
+ * Usage: DB_PASS=... php scratch/import_to_tidb.php <host> <user> [port] [dbname]
+ * The password comes from the DB_PASS environment variable, never argv.
  */
 
-if ($argc < 4) {
-    echo "Usage: php scratch/import_to_tidb.php <host> <user> <password> [port=4000] [dbname=atsede_sunday_school]\n";
+// CLI only: this script can DROP and recreate the database.
+if (php_sapi_name() !== 'cli') {
+    http_response_code(403);
+    exit('CLI only');
+}
+
+if ($argc < 3) {
+    echo "Usage: DB_PASS=... php scratch/import_to_tidb.php <host> <user> [port=4000] [dbname=atsede_sunday_school]\n";
     exit(1);
 }
 
 $host = $argv[1];
 $user = $argv[2];
-$pass = $argv[3];
-$port = isset($argv[4]) ? intval($argv[4]) : 4000;
-$dbname = isset($argv[5]) ? $argv[5] : 'atsede_sunday_school';
+$pass = getenv('DB_PASS') ?: '';
+if ($pass === '') {
+    echo "Set DB_PASS in the environment (never pass passwords as arguments).\n";
+    exit(1);
+}
+$port = isset($argv[3]) ? intval($argv[3]) : 4000;
+$dbname = isset($argv[4]) ? $argv[4] : 'atsede_sunday_school';
+
+// The dump must exist BEFORE anything destructive happens
+$sqlFile = dirname(__DIR__) . '/scratch/tidb_dump_utf8.sql';
+if (!file_exists($sqlFile)) {
+    $sqlFile = dirname(__DIR__) . '/scratch/tidb_dump.sql';
+}
+if (!file_exists($sqlFile) || filesize($sqlFile) === 0) {
+    die("SQL file not found or empty: $sqlFile — nothing was dropped.\n");
+}
 
 echo "=== TiDB Database Uploader ===\n";
 echo "Host: $host\n";
@@ -28,7 +48,15 @@ if (!$conn) {
     die("Error: mysqli_init failed\n");
 }
 
-// Connect with SSL
+// Connect with SSL, verifying the server certificate like db.php does
+$caFile = null;
+foreach (['/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt'] as $ca) {
+    if (file_exists($ca)) { $caFile = $ca; break; }
+}
+if (!$caFile) {
+    die("No CA bundle found; refusing an unverified TLS connection.\n");
+}
+mysqli_ssl_set($conn, null, null, $caFile, null, null);
 $connected = @mysqli_real_connect($conn, $host, $user, $pass, null, $port, null, MYSQLI_CLIENT_SSL);
 if (!$connected) {
     die("Connection failed: " . mysqli_connect_error() . "\n");
@@ -44,14 +72,6 @@ if (!mysqli_select_db($conn, $dbname)) {
     die("Failed to select database: " . mysqli_error($conn) . "\n");
 }
 echo "✓ Clean database selected.\n\n";
-
-$sqlFile = dirname(__DIR__) . '/scratch/tidb_dump_utf8.sql';
-if (!file_exists($sqlFile)) {
-    $sqlFile = dirname(__DIR__) . '/scratch/tidb_dump.sql';
-}
-if (!file_exists($sqlFile)) {
-    die("SQL file not found at: $sqlFile\n");
-}
 
 echo "3. Reading SQL file (" . round(filesize($sqlFile) / 1024, 1) . " KB)...\n";
 $sqlContent = file_get_contents($sqlFile);

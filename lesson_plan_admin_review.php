@@ -633,7 +633,7 @@ $nav_active = 'lesson_plan_admin_review';
             <p style="font-size:13px; color:#555; margin-bottom:14px;">
                 ለሁሉም ወይም ለተወሰኑ መምህራን ስለ ትምህርት ዕቅድ አዘገጃጀት፣ የማስተማሪያ መርጃዎች ወይም አጠቃላይ መመሪያዎችን በአንድ ጊዜ ማስታወሻ መላክ ይችላሉ።
             </p>
-            <form method="POST" onsubmit="return confirm('ይህንን ማስታወሻ ለተመረጡት መምህራን ማሰራጨት ይፈልጋሉ?')">
+            <form method="POST" onsubmit="return twoTapConfirm(this)" data-arm-text="ማስታወሻው ይሰራጭ? እንደገና ይጫኑ">
                 <?php echo csrfField(); ?>
                 <div style="display:grid; grid-template-columns:260px 1fr auto; gap:12px; align-items:start;">
                     <div>
@@ -866,7 +866,7 @@ $nav_active = 'lesson_plan_admin_review';
                                 </td>
                                 <td class="no-print" style="text-align:center; white-space:nowrap;">
                                     <div style="display:inline-flex; gap:5px; align-items:center;">
-                                        <button type="button" class="btn btn-review btn-sm" onclick='openPlanReviewModal(<?php echo json_encode($p, JSON_UNESCAPED_UNICODE); ?>)'>
+                                        <button type="button" class="btn btn-review btn-sm" onclick="openPlanReviewModal(<?php echo htmlspecialchars(json_encode($p, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8'); ?>)">
                                             💬 አስተያየት ስጥ / ተመልከት
                                         </button>
                                     </div>
@@ -970,10 +970,10 @@ $nav_active = 'lesson_plan_admin_review';
     <!-- JavaScript for Dynamic Cascading Filter and Modal -->
     <script>
         // Class-to-Teachers map injected from backend
-        const classTeachersMap = <?php echo json_encode($class_teachers_map, JSON_UNESCAPED_UNICODE); ?>;
-        const allTeachers = <?php echo json_encode($all_teachers, JSON_UNESCAPED_UNICODE); ?>;
+        const classTeachersMap = <?php echo json_encode($class_teachers_map, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+        const allTeachers = <?php echo json_encode($all_teachers, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
         const currentTeacherId = <?php echo $f_teacher; ?>;
-        const ethiopianMonthsMap = <?php echo json_encode($ethiopian_months, JSON_UNESCAPED_UNICODE); ?>;
+        const ethiopianMonthsMap = <?php echo json_encode($ethiopian_months, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 
         // When Grade / Class filter changes:
         function onClassFilterChange(selectEl) {
@@ -1111,7 +1111,38 @@ $nav_active = 'lesson_plan_admin_review';
             excelContent += `
                         </tbody>
                     </table>
-                </body>
+                
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+// Two-tap confirm: first tap arms the button with the question, second tap
+// (within 5 seconds) executes, then it auto-disarms. Replaces native
+// confirm() dialogs, which automated browsers auto-cancel.
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
+</body>
                 </html>
             `;
 

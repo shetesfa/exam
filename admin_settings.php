@@ -18,8 +18,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_settings'])) {
             'admin_title' => trim($_POST['admin_title'] ?? ''),
             'youth_can_create_plans' => isset($_POST['youth_can_create_plans']) ? '1' : '0',
             'youth_can_write_attendance' => isset($_POST['youth_can_write_attendance']) ? '1' : '0',
-            'cron_secret_token' => trim($_POST['cron_secret_token'] ?? 'atsede_cron_2026_secure')
+            // Empty cron token field keeps the existing token (never a known default)
+            'cron_secret_token' => trim($_POST['cron_secret_token'] ?? '')
         ];
+        if ($settings['cron_secret_token'] === '' || $settings['cron_secret_token'] === 'atsede_cron_2026_secure') {
+            $existing_token = dbFetchOne($conn, "SELECT setting_value FROM settings WHERE setting_key = 'cron_secret_token' LIMIT 1");
+            $settings['cron_secret_token'] = ($existing_token && trim((string)$existing_token['setting_value']) !== '' && trim((string)$existing_token['setting_value']) !== 'atsede_cron_2026_secure')
+                ? trim((string)$existing_token['setting_value'])
+                : bin2hex(random_bytes(24));
+        }
         
         $success = true;
         foreach ($settings as $key => $value) {

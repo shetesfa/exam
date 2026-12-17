@@ -131,9 +131,10 @@ if ($nav_role === 'admin') {
       <?php
       $header_notif_count = 0;
       if (isset($conn) && function_exists('getUnreadNotificationCount')) {
+          $check_is_student = empty($_SESSION['user_id']) && !empty($_SESSION['student_id']);
           $check_uid = !empty($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : (!empty($_SESSION['student_id']) ? (int)$_SESSION['student_id'] : 0);
           if ($check_uid > 0) {
-              $header_notif_count = getUnreadNotificationCount($conn, $check_uid);
+              $header_notif_count = getUnreadNotificationCount($conn, $check_uid, $check_is_student);
           }
       }
       ?>

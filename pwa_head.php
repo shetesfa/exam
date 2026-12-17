@@ -342,7 +342,7 @@ if (isset($conn) && function_exists('isLoggedIn') && function_exists('isStudent'
                 $clientUserData['class_ids'] = $assignedClassIds;
             }
             echo '<script>
-            window.CURRENT_USER = ' . json_encode($clientUserData, JSON_UNESCAPED_UNICODE) . ';
+            window.CURRENT_USER = ' . json_encode($clientUserData, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';
             document.addEventListener("DOMContentLoaded", () => {
                 // Request browser persistent storage to guarantee 2+ weeks offline persistence
                 if (navigator.storage && navigator.storage.persist) {

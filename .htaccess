@@ -19,8 +19,15 @@ AddDefaultCharset UTF-8
     Header set Content-Type "application/manifest+json; charset=utf-8"
 </Files>
 
-# Protect sensitive files
-<FilesMatch "(\.env|\.sql|\.git|\.md)$">
+# Protect sensitive files (Apache 2.4 syntax, with 2.2 fallback)
+<FilesMatch "(\.env|\.sql|\.git|\.md|\.py|\.xlsx|\.docx|\.zip)$">
+    Require all denied
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+<FilesMatch "(telegraph_config|master_telegraph_config|user_original_telegraph)\.json$">
+    Require all denied
     Order allow,deny
     Deny from all
 </FilesMatch>

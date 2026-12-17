@@ -81,7 +81,7 @@ CREATE TABLE `attendance_days` (
   `ethiopian_month` int(11) NOT NULL,
   `ethiopian_day` int(11) NOT NULL,
   `day_of_week` enum('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday') NOT NULL,
-  `class_id` int(11) DEFAULT NULL,
+  `class_id` int(11) NOT NULL DEFAULT 0,
   `is_school_day` tinyint(1) DEFAULT 1,
   `reason` varchar(255) DEFAULT NULL,
   `created_by` int(11) DEFAULT NULL,
@@ -1064,7 +1064,8 @@ CREATE TABLE `notifications` (
   `related_page` varchar(100) DEFAULT NULL,
   `priority` enum('low','normal','high') NOT NULL DEFAULT 'normal',
   `created_by` int(11) DEFAULT NULL COMMENT 'NULL = system-generated (e.g. exam reminder)',
-  `created_at` timestamp NOT NULL DEFAULT current_timestamp()
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  `push_sent` tinyint(1) NOT NULL DEFAULT 0
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
@@ -1090,6 +1091,7 @@ CREATE TABLE `notification_reads` (
   `id` int(11) NOT NULL,
   `notification_id` int(11) NOT NULL,
   `user_id` int(11) NOT NULL,
+  `is_student` tinyint(1) NOT NULL DEFAULT 0,
   `read_at` timestamp NOT NULL DEFAULT current_timestamp()
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
@@ -1692,7 +1694,7 @@ ALTER TABLE `attendance_assignments`
 --
 ALTER TABLE `attendance_days`
   ADD PRIMARY KEY (`id`),
-  ADD UNIQUE KEY `unique_date` (`date_gregorian`),
+  ADD UNIQUE KEY `unique_date_class` (`date_gregorian`, `class_id`),
   ADD KEY `created_by` (`created_by`),
   ADD KEY `class_id` (`class_id`);
 
@@ -1702,7 +1704,7 @@ ALTER TABLE `attendance_days`
 ALTER TABLE `attendance_records`
   ADD PRIMARY KEY (`id`),
   ADD UNIQUE KEY `unique_attendance` (`student_id`,`class_id`,`attendance_date`),
-  ADD UNIQUE KEY `local_uuid_unique` (`local_uuid`),
+  ADD KEY `local_uuid_unique` (`local_uuid`),
   ADD KEY `class_id` (`class_id`),
   ADD KEY `teacher_id` (`teacher_id`),
   ADD KEY `marked_by` (`marked_by`),
@@ -1807,6 +1809,7 @@ ALTER TABLE `marking_schemes`
 --
 ALTER TABLE `marks`
   ADD PRIMARY KEY (`id`),
+  ADD KEY `idx_marks_teacher_sem_class` (`teacher_id`, `semester_id`, `class_id`),
   ADD UNIQUE KEY `unique_teacher_student_semester` (`teacher_id`,`student_id`,`semester_id`),
   ADD UNIQUE KEY `local_uuid_unique` (`local_uuid`),
   ADD KEY `student_id` (`student_id`),
@@ -1877,7 +1880,8 @@ ALTER TABLE `settings`
 --
 ALTER TABLE `students`
   ADD PRIMARY KEY (`id`),
-  ADD UNIQUE KEY `local_uuid_unique` (`local_uuid`),
+  ADD KEY `local_uuid_unique` (`local_uuid`),
+  ADD KEY `idx_students_class_deleted` (`class_id`, `is_deleted`),
   ADD KEY `class_id` (`class_id`);
 
 --
@@ -1899,6 +1903,7 @@ ALTER TABLE `subjects`
 --
 ALTER TABLE `teacher_class`
   ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `unique_assignment` (`teacher_id`, `class_id`, `semester_id`, `subject_id`),
   ADD KEY `class_id` (`class_id`),
   ADD KEY `semester_id` (`semester_id`),
   ADD KEY `teacher_class_ibfk_1` (`teacher_id`);
@@ -2266,6 +2271,55 @@ ALTER TABLE `marks` DROP INDEX `idx_teacher`;
 ALTER TABLE `semesters` ADD COLUMN `results_published` tinyint(1) NOT NULL DEFAULT 0 AFTER `status`, ADD COLUMN `results_published_at` datetime NULL AFTER `results_published`;
 
 COMMIT;
+
+-- --------------------------------------------------------
+-- Exam tables (added Dec 18, 2026: these exist on the live TiDB database
+-- and are auto-created by db.php ensureExamTablesExist(), but were missing
+-- from this dump, so a fresh import could not run the exam feature).
+-- --------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `exams` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `teacher_id` int(11) NOT NULL,
+  `class_id` int(11) NOT NULL,
+  `subject_name` varchar(150) NOT NULL,
+  `semester_id` int(11) NOT NULL,
+  `ethiopian_year` int(11) NOT NULL DEFAULT 2018,
+  `exam_type` varchar(50) NOT NULL DEFAULT 'mid',
+  `title` varchar(255) NOT NULL,
+  `instructions` text DEFAULT NULL,
+  `total_marks` decimal(5,2) NOT NULL DEFAULT 100.00,
+  `duration_minutes` int(11) NOT NULL DEFAULT 60,
+  `status` enum('draft','submitted','approved','revision_requested') NOT NULL DEFAULT 'draft',
+  `admin_feedback` text DEFAULT NULL,
+  `reviewed_by` int(11) DEFAULT NULL,
+  `reviewed_at` datetime DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`),
+  KEY `teacher_id` (`teacher_id`),
+  KEY `class_id` (`class_id`),
+  KEY `semester_id` (`semester_id`),
+  KEY `status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `exam_questions` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `exam_id` int(11) NOT NULL,
+  `section_title` varchar(150) DEFAULT NULL,
+  `question_type` enum('choice','true_false','matching','workout','blank') NOT NULL DEFAULT 'choice',
+  `question_text` text NOT NULL,
+  `options_json` longtext DEFAULT NULL,
+  `correct_answer` text DEFAULT NULL,
+  `marks` decimal(5,2) NOT NULL DEFAULT 1.00,
+  `order_num` int(11) NOT NULL DEFAULT 1,
+  `blank_lines` int(11) NOT NULL DEFAULT 3,
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`id`),
+  KEY `exam_id` (`exam_id`),
+  KEY `order_num` (`order_num`),
+  CONSTRAINT `fk_exam_questions_exam` FOREIGN KEY (`exam_id`) REFERENCES `exams` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 /*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
 /*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;

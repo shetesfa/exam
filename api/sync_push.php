@@ -96,7 +96,7 @@ foreach (($body['attendance'] ?? []) as $rec) {
     }
 
     // Closed day check
-    $closedCheck = dbFetchOne($conn, "SELECT id FROM attendance_days WHERE date_gregorian = ? AND is_school_day = 0 AND (class_id IS NULL OR class_id = ?) LIMIT 1", "si", [$date, $classId]);
+    $closedCheck = !isSchoolDayOpen($conn, $date, $classId) ? ['id' => 1] : null;
     if ($closedCheck) {
         $results['attendance'][] = ['local_uuid' => $uuid, 'success' => false, 'message' => 'School is closed on this date'];
         continue;
@@ -119,7 +119,7 @@ foreach (($body['attendance'] ?? []) as $rec) {
     // Handle removal / uncheck
     if (in_array(strtolower($status), ['remove', 'uncheck', 'deleted', 'clear'])) {
         $ok = deleteAttendanceRecord($conn, $studentId, $classId, $date);
-        $results['attendance'][] = ['local_uuid' => $uuid, 'success' => (bool)$ok, 'message' => $ok ? 'synced' : mysqli_error($conn)];
+        $results['attendance'][] = ['local_uuid' => $uuid, 'success' => (bool)$ok, 'message' => $ok ? 'synced' : 'sync_failed'];
         continue;
     }
 
@@ -139,7 +139,7 @@ foreach (($body['attendance'] ?? []) as $rec) {
         [$studentId, $classId, $userId, $date, $status, $userId, $uuid]
     );
 
-    $results['attendance'][] = ['local_uuid' => $uuid, 'success' => (bool)$ok, 'message' => $ok ? 'synced' : mysqli_error($conn)];
+    $results['attendance'][] = ['local_uuid' => $uuid, 'success' => (bool)$ok, 'message' => $ok ? 'synced' : 'sync_failed'];
 }
 
 // 2. Process Marks Push
@@ -265,7 +265,7 @@ foreach (($body['marks'] ?? []) as $rec) {
         [$studentId, $classId, $userId, $targetSemesterId, $assignment, $participation, $attendanceScore, $mid, $final, $total, $uuid]
     );
 
-    $results['marks'][] = ['local_uuid' => $uuid, 'success' => (bool)$ok, 'message' => $ok ? 'synced' : mysqli_error($conn)];
+    $results['marks'][] = ['local_uuid' => $uuid, 'success' => (bool)$ok, 'message' => $ok ? 'synced' : 'sync_failed'];
 }
 
 json_out([

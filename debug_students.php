@@ -12,7 +12,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['reset_pin'])) {
     if (verifyCsrfToken($_POST['csrf_token'] ?? '')) {
         $student_id = intval($_POST['student_id'] ?? 0);
         if ($student_id > 0) {
-            $hashed_pin = password_hash('123', PASSWORD_DEFAULT);
+            $new_pin = generateStudentPin();
+            $hashed_pin = password_hash($new_pin, PASSWORD_DEFAULT);
             dbExecute(
                 $conn,
                 "INSERT INTO student_logins (student_id, pin, first_login, login_attempts, locked_until) 
@@ -21,7 +22,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['reset_pin'])) {
                 "is",
                 [$student_id, $hashed_pin]
             );
-            $msg = "PIN reset to 123 for Student ID #$student_id!";
+            $msg = "New one-time PIN for Student ID #$student_id: $new_pin (student must change it on first login)";
         }
     }
 }
@@ -75,9 +76,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['reset_pin'])) {
             $first_login = $row['first_login'] ? 'Yes (needs change)' : 'No';
             $locked = ($row['locked_until'] && strtotime($row['locked_until']) > time()) ? '<span class="bad">🔒 Locked</span>' : 'OK';
             
-            // Test PIN verification
-            $pin_test = password_verify('123', $row['pin']);
-            $pin_status = $pin_test ? '<span class="good">✅ 123 works</span>' : '<span class="bad">❌ 123 fails</span>';
+            // PIN state only — never test or display a known PIN value
+            $pin_status = $row['first_login'] ? '<span class="bad">⚠️ one-time PIN pending change</span>' : '<span class="good">✅ PIN set by student</span>';
             
             echo "<tr>";
             echo "<td>{$row['id']}</td>";
@@ -89,10 +89,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['reset_pin'])) {
             echo "<td>$locked</td>";
             $csrfHtml = csrfField();
             echo "<td>
-                <form method='POST' style='display:inline;'>
+                <form method='POST' style='display:inline;' onsubmit='return twoTapConfirm(this)' data-arm-text='ፒን ይታደስ? እንደገና ይጫኑ'>
                     $csrfHtml
                     <input type='hidden' name='student_id' value='{$row['id']}'>
-                    <button type='submit' name='reset_pin' class='btn' onclick='return confirm(\"Reset PIN to 123?\")'>🔄 Reset PIN</button>
+                    <button type='submit' name='reset_pin' class='btn'>🔄 Reset PIN</button>
                 </form>
             </td>";
             echo "</tr>";
@@ -107,5 +107,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['reset_pin'])) {
         3. Students login with: <strong>Full Name + 123</strong><br>
         4. <a href="student_login.php" target="_blank">Open Student Login Page →</a>
     </div>
+
+<style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
+<script>
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
+function armThen(btn, armText){
+    if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); return true; }
+    btn.dataset.armed='1';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+    btn.innerHTML=armText; btn.classList.add('two-tap-armed');
+    setTimeout(function(){ btn.dataset.armed='0'; btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); },5000);
+    return false;
+}
+function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
+</script>
 </body>
 </html>
