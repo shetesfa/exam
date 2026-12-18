@@ -43,14 +43,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             
             // If no error, save the new PIN
             if (empty($error)) {
-                $hashed_pin = password_hash($new_pin, PASSWORD_DEFAULT);
-                
-                $updated = dbExecute(
-                    $conn,
-                    "UPDATE student_logins SET pin = ?, first_login = 0, login_attempts = 0, locked_until = NULL WHERE student_id = ?",
-                    "si",
-                    [$hashed_pin, $student_id]
-                );
+                $updated = storeStudentPin($conn, $student_id, $new_pin, 0);
                 
                 if ($updated) {
                     $_SESSION['student_first_login'] = 0;

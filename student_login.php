@@ -424,6 +424,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                        placeholder="••••" required maxlength="20">
             </div>
 
+            <div id="loginError" role="alert" style="display:none;background:#FEE2E2;color:#991B1B;border:1px solid #FCA5A5;border-radius:10px;padding:10px 14px;margin:10px 0;font-weight:600;"></div>
+
             <button type="submit" class="btn-login" id="loginBtn" disabled>
                 🔑 ወደ አካውንት ይግቡ
             </button>
@@ -573,9 +575,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         // Fast Instant AJAX Student Login & Seamless Offline Fallback
         const studentLoginForm = document.getElementById('loginForm');
         const loginBtn = document.querySelector('.btn-login');
+        function showLoginError(msg) {
+            var box = document.getElementById('loginError');
+            if (box) { box.textContent = msg; box.style.display = 'block'; }
+            if (loginBtn) { loginBtn.disabled = false; loginBtn.innerText = '🔑 ወደ አካውንት ይግቡ'; }
+        }
         if (studentLoginForm) {
             studentLoginForm.addEventListener('submit', async function(e) {
                 e.preventDefault();
+                var errBox = document.getElementById('loginError');
+                if (errBox) errBox.style.display = 'none';
                 if (loginBtn) {
                     loginBtn.disabled = true;
                     loginBtn.innerText = 'በመግባት ላይ... ⏳';
@@ -606,8 +615,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                             window.location.href = data.redirect;
                             return;
                         } else {
-                            alert(data.message || 'የተሳሳተ ፒን ወይም ተማሪ አልተመረጠም!');
-                            if (loginBtn) { loginBtn.disabled = false; loginBtn.innerText = 'ግባ'; }
+                            showLoginError(data.message || 'የተሳሳተ ፒን ወይም ተማሪ አልተመረጠም!');
                             return;
                         }
                     }
@@ -623,8 +631,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                         return;
                     }
                 }
-                alert('የኔትወርክ ግንኙነት የለም! እባክዎ ኢንተርኔትዎን ይፈትሹ።');
-                if (loginBtn) { loginBtn.disabled = false; loginBtn.innerText = 'ግባ'; }
+                showLoginError('የኔትወርክ ግንኙነት የለም! እባክዎ ኢንተርኔትዎን ይፈትሹ።');
             });
         }
     </script>

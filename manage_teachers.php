@@ -28,6 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($check_username) {
                     $error = "ይህ የተጠቃሚ ስም ቀድሞውኑ አለ! (Username already exists!)";
                 } else {
+                    ensureHashColumnWidth($conn, 'users', 'password');
                     $saved = dbExecute(
                         $conn,
                         "INSERT INTO users (name, username, phone, role, password, first_login) 
@@ -35,8 +36,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         "ssss",
                         [$name, $username, $phone, $password]
                     );
-                    if ($saved) {
+                    $new_id = $saved ? intval(mysqli_insert_id($conn)) : 0;
+                    // Show the one-time password only after proving it signs in.
+                    if ($saved && $new_id > 0 && (verifyStoredUserPassword($conn, $new_id, $one_time_password) || storeUserPassword($conn, $new_id, $one_time_password, 1))) {
                         $message = "መምህር በትክክል ተመዝግቧል! የተጠቃሚ ስም: $username | የአንድ ጊዜ የይለፍ ቃል: $one_time_password (ለመምህሩ ይስጡት — በመጀመሪያ መግቢያ የራሱን ይቀይራል) — ቀጣይ እርምጃ፦ መምህሩን ለክፍልና ትምህርት ይመድቡ (የምደባ ገጽ)።";
+                    } elseif ($saved) {
+                        $error = "መምህሩ ተመዝግቧል ግን የይለፍ ቃሉ አልተቀመጠም! እባክዎ 'ይለፍ ቃል መልስ' በመጫን አዲስ የአንድ ጊዜ የይለፍ ቃል ይፍጠሩ።";
                     } else {
                         $error = "ስህተት ተከስቷል!";
                     }
@@ -85,13 +90,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 continue;
                             }
                             $otp = generateOneTimePassword();
+                            ensureHashColumnWidth($conn, 'users', 'password');
                             $saved = dbExecute(
                                 $conn,
                                 "INSERT INTO users (name, username, phone, role, password, first_login) VALUES (?, ?, ?, 'teacher', ?, 1)",
                                 "ssss",
                                 [$t_name, $t_username, $t_phone, hashPassword($otp)]
                             );
-                            if ($saved) {
+                            $new_id = $saved ? intval(mysqli_insert_id($conn)) : 0;
+                            // Only list a one-time password that provably signs in.
+                            if ($saved && $new_id > 0 && (verifyStoredUserPassword($conn, $new_id, $otp) || storeUserPassword($conn, $new_id, $otp, 1))) {
                                 $imported++;
                                 $created_list[] = $t_username . ': ' . $otp;
                             } else {
@@ -196,16 +204,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $new_password = hashPassword($one_time_password);
 
             if ($teacher_id > 0) {
-                $reset = dbExecute(
-                    $conn,
-                    "UPDATE users SET password = ?, first_login = 1 WHERE id = ?",
-                    "si",
-                    [$new_password, $teacher_id]
-                );
+                // Proven storage: the displayed password is verified against
+                // the stored hash before it is shown (fixes live OTP rejects).
+                $reset = storeUserPassword($conn, $teacher_id, $one_time_password, 1);
                 if ($reset) {
                     $message = "የይለፍ ቃል ተቀይሯል! የአንድ ጊዜ የይለፍ ቃል: $one_time_password (ለመምህሩ ይስጡት — በመጀመሪያ መግቢያ ይቀይራል)";
                 } else {
-                    $error = "ስህተት ተከስቷል!";
+                    $error = "የይለፍ ቃሉን መቀየር አልተቻለም! እባክዎ እንደገና ይሞክሩ።";
                 }
             }
         }
@@ -1370,7 +1375,7 @@ $nav_active = 'manage_teachers';
                             ✅ አጽድቅ
                         </button>
                     </form>
-                    <button onclick="openRejectModal(<?php echo $req['id']; ?>, <?php echo json_encode((string)$req['current_name'], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)" 
+                    <button onclick="openRejectModal(<?php echo $req['id']; ?>, <?php echo htmlspecialchars(json_encode((string)$req['current_name'], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG), ENT_QUOTES, 'UTF-8'); ?>)" 
                             style="padding:8px 14px; font-size:12.5px; background:#EF4444; color:white; border:none; border-radius:10px; font-weight:700; cursor:pointer;">
                         ❌ ውድቅ አድርግ
                     </button>
@@ -1512,7 +1517,7 @@ $nav_active = 'manage_teachers';
                                 👤 መገለጫ
                             </a>
                             
-                            <button type="button" onclick="editTeacher(<?php echo $teacher_id; ?>, <?php echo json_encode((string)$teacher_name, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>, <?php echo json_encode((string)$teacher_username, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>, <?php echo json_encode((string)($teacher_phone ?? ''), JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)" 
+                            <button type="button" onclick="editTeacher(<?php echo $teacher_id; ?>, <?php echo htmlspecialchars(json_encode((string)$teacher_name, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)$teacher_username, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode((string)($teacher_phone ?? ''), JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG), ENT_QUOTES, 'UTF-8'); ?>)" 
                                     class="btn btn-edit">
                                 ✏️ አስተካክል
                             </button>
@@ -1739,7 +1744,7 @@ $nav_active = 'manage_teachers';
 // (within 5 seconds) executes, then it auto-disarms. Replaces native
 // confirm() dialogs, which automated browsers auto-cancel.
 function twoTapConfirm(form){
-    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; var sb=form.querySelector('button[type="submit"],input[type="submit"]'); if(sb){ setTimeout(function(){ sb.disabled=true; },0); } return true; }
     form.dataset.armed='1';
     var btn=form.querySelector('button[type="submit"],input[type="submit"]');
     if(btn){

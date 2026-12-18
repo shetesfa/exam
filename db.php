@@ -368,6 +368,86 @@ function verifyPassword($password, $hash) {
     return password_verify($password, $hash);
 }
 
+/**
+ * Live-schema drift guard: a bcrypt hash is 60 characters. If the live
+ * column is narrower (legacy schema), MySQL/TiDB silently truncates the
+ * hash and the displayed one-time password can never sign in. Widen the
+ * column to VARCHAR(255) when needed (self-migrating, runs once).
+ */
+function ensureHashColumnWidth($conn, $table, $column, $notNull = true) {
+    static $done = [];
+    $key = $table . '.' . $column;
+    if (!empty($done[$key])) return;
+    $done[$key] = true;
+    $row = dbFetchOne(
+        $conn,
+        "SELECT CHARACTER_MAXIMUM_LENGTH AS len FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
+        "ss",
+        [$table, $column]
+    );
+    $len = ($row && $row['len'] !== null) ? intval($row['len']) : null;
+    if ($len !== null && $len < 255) {
+        $nullSql = $notNull ? 'NOT NULL' : 'NULL';
+        @mysqli_query($conn, "ALTER TABLE `$table` MODIFY `$column` VARCHAR(255) $nullSql");
+    }
+}
+
+/**
+ * Store a user's password and prove it: re-read the stored hash and
+ * password_verify() it before reporting success. If verification fails
+ * (e.g. a truncated column), widen the column and store again. Callers
+ * must only show a one-time password when this returns true, so the
+ * password on screen always signs in.
+ */
+function storeUserPassword($conn, $userId, $plainPassword, $firstLogin = 1) {
+    ensureHashColumnWidth($conn, 'users', 'password');
+    for ($attempt = 0; $attempt < 2; $attempt++) {
+        $ok = dbExecute(
+            $conn,
+            "UPDATE users SET password = ?, first_login = ? WHERE id = ?",
+            "sii",
+            [hashPassword($plainPassword), intval($firstLogin), intval($userId)]
+        );
+        if (!$ok) return false;
+        $row = dbFetchOne($conn, "SELECT password FROM users WHERE id = ?", "i", [intval($userId)]);
+        if ($row && password_verify($plainPassword, (string)$row['password'])) {
+            return true;
+        }
+        // Stored hash does not verify (truncated column): force-widen, retry.
+        @mysqli_query($conn, "ALTER TABLE `users` MODIFY `password` VARCHAR(255) NOT NULL");
+    }
+    return false;
+}
+
+/** True when the stored hash for this user verifies against $plainPassword. */
+function verifyStoredUserPassword($conn, $userId, $plainPassword) {
+    $row = dbFetchOne($conn, "SELECT password FROM users WHERE id = ?", "i", [intval($userId)]);
+    return $row && password_verify($plainPassword, (string)$row['password']);
+}
+
+/** Same proven-storage guarantee for student PINs (student_logins.pin). */
+function storeStudentPin($conn, $studentId, $plainPin, $firstLogin = 1) {
+    ensureHashColumnWidth($conn, 'student_logins', 'pin');
+    for ($attempt = 0; $attempt < 2; $attempt++) {
+        $ok = dbExecute(
+            $conn,
+            "INSERT INTO student_logins (student_id, pin, first_login, login_attempts, locked_until)
+             VALUES (?, ?, ?, 0, NULL)
+             ON DUPLICATE KEY UPDATE pin = VALUES(pin), first_login = VALUES(first_login), login_attempts = 0, locked_until = NULL",
+            "isi",
+            [intval($studentId), hashPassword($plainPin), intval($firstLogin)]
+        );
+        if (!$ok) return false;
+        $row = dbFetchOne($conn, "SELECT pin FROM student_logins WHERE student_id = ?", "i", [intval($studentId)]);
+        if ($row && password_verify($plainPin, (string)$row['pin'])) {
+            return true;
+        }
+        @mysqli_query($conn, "ALTER TABLE `student_logins` MODIFY `pin` VARCHAR(255) NOT NULL");
+    }
+    return false;
+}
+
 function isLoggedIn() {
     return isset($_SESSION['user_id']) && !empty($_SESSION['user_id']);
 }

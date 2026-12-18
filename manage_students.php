@@ -31,18 +31,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         // Random one-time PIN (shown once below; the student
                         // must change it on first portal login)
                         $default_pin = generateStudentPin();
-                        $hashed_pin = password_hash($default_pin, PASSWORD_DEFAULT);
-                        
-                        dbExecute(
-                            $conn,
-                            "INSERT INTO student_logins (student_id, pin, first_login) 
-                             VALUES (?, ?, 1)
-                             ON DUPLICATE KEY UPDATE pin = VALUES(pin), first_login = 1",
-                            "is",
-                            [$new_student_id, $hashed_pin]
-                        );
-                        
-                        $message = "ተማሪው በትክክል ተመዝግቧል! የአንድ ጊዜ ፒን: $default_pin (ለተማሪው ይስጡት — በመጀመሪያ መግቢያ ይቀይራል)";
+                        if (storeStudentPin($conn, $new_student_id, $default_pin, 1)) {
+                            $message = "ተማሪው በትክክል ተመዝግቧል! የአንድ ጊዜ ፒን: $default_pin (ለተማሪው ይስጡት — በመጀመሪያ መግቢያ ይቀይራል)";
+                        } else {
+                            $error = "ተማሪው ተመዝግቧል ግን ፒኑ አልተቀመጠም! እባክዎ ፒን እንደገና ይፍጠሩ።";
+                        }
                     } else {
                         error_log('Student insert failed: ' . mysqli_stmt_error($stmt));
                         $error = "ስህተት ተከስቷል! እባክዎ እንደገና ይሞክሩ።";
@@ -99,16 +92,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $student_id = intval($_POST['student_id'] ?? 0);
             if ($student_id > 0) {
                 $new_pin = generateStudentPin();
-                $hashed_pin = password_hash($new_pin, PASSWORD_DEFAULT);
-                
-                $reset = dbExecute(
-                    $conn,
-                    "INSERT INTO student_logins (student_id, pin, first_login, login_attempts, locked_until) 
-                     VALUES (?, ?, 1, 0, NULL)
-                     ON DUPLICATE KEY UPDATE pin = VALUES(pin), first_login = 1, login_attempts = 0, locked_until = NULL",
-                    "is",
-                    [$student_id, $hashed_pin]
-                );
+                $reset = storeStudentPin($conn, $student_id, $new_pin, 1);
                 
                 if ($reset) {
                     $student_name_row = dbFetchOne($conn, "SELECT name FROM students WHERE id = ?", "i", [$student_id]);
@@ -1447,7 +1431,7 @@ $nav_active = 'manage_students';
 // (within 5 seconds) executes, then it auto-disarms. Replaces native
 // confirm() dialogs, which automated browsers auto-cancel.
 function twoTapConfirm(form){
-    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; var sb=form.querySelector('button[type="submit"],input[type="submit"]'); if(sb){ setTimeout(function(){ sb.disabled=true; },0); } return true; }
     form.dataset.armed='1';
     var btn=form.querySelector('button[type="submit"],input[type="submit"]');
     if(btn){

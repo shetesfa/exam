@@ -135,16 +135,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $new_password = hashPassword($one_time_password);
 
             if ($user_id > 0) {
-                $reset = dbExecute(
-                    $conn,
-                    "UPDATE users SET password = ?, first_login = 1 WHERE id = ?",
-                    "si",
-                    [$new_password, $user_id]
-                );
+                $reset = storeUserPassword($conn, $user_id, $one_time_password, 1);
                 if ($reset) {
                     $message = "የይለፍ ቃል ተቀይሯል! የአንድ ጊዜ የይለፍ ቃል: $one_time_password (ለተጠቃሚው ይስጡት — በመጀመሪያ መግቢያ ይቀይራል)";
                 } else {
-                    $error = "ስህተት ተከስቷል!";
+                    $error = "የይለፍ ቃሉን መቀየር አልተቻለም! እባክዎ እንደገና ይሞክሩ።";
                 }
             }
         }
@@ -1114,7 +1109,7 @@ $nav_active = 'manage_users';
 <style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
 <script>
 function twoTapConfirm(form){
-    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; var sb=form.querySelector('button[type="submit"],input[type="submit"]'); if(sb){ setTimeout(function(){ sb.disabled=true; },0); } return true; }
     form.dataset.armed='1';
     var btn=form.querySelector('button[type="submit"],input[type="submit"]');
     if(btn){

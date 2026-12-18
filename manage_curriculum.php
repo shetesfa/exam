@@ -887,10 +887,10 @@ function getSubjectIcon($name) {
                             <button type="button" class="btn-modern btn-gold" onclick="openAddChapterModal()">
                                 ➕ አዲስ ምዕራፍ
                             </button>
-                            <button type="button" class="btn-modern btn-brown" onclick="openRenameSubjectModal(<?php echo json_encode($selectedSubject, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)">
+                            <button type="button" class="btn-modern btn-brown" onclick="openRenameSubjectModal(<?php echo htmlspecialchars(json_encode($selectedSubject, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG), ENT_QUOTES, 'UTF-8'); ?>)">
                                 ✏️ የመጽሐፍ ስም ቀይር
                             </button>
-                            <button type="button" class="btn-modern btn-outline-danger" onclick="deleteSubject(this, <?php echo json_encode($selectedSubject, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)">
+                            <button type="button" class="btn-modern btn-outline-danger" onclick="deleteSubject(this, <?php echo htmlspecialchars(json_encode($selectedSubject, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG), ENT_QUOTES, 'UTF-8'); ?>)">
                                 🗑️ መጽሐፉን ሰርዝ
                             </button>
                         </div>
@@ -916,13 +916,13 @@ function getSubjectIcon($name) {
                                     <span class="chapter-topic-badge"><?php echo count($topicList); ?> ንዑስ ርዕሶች</span>
                                 </div>
                                 <div class="chapter-header-actions" onclick="event.stopPropagation()">
-                                    <button type="button" class="btn-sm-action" onclick="openAddSubtopicModal(<?php echo json_encode($chapterTitle, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)">
+                                    <button type="button" class="btn-sm-action" onclick="openAddSubtopicModal(<?php echo htmlspecialchars(json_encode($chapterTitle, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG), ENT_QUOTES, 'UTF-8'); ?>)">
                                         ➕ ርዕስ ጨምር
                                     </button>
-                                    <button type="button" class="btn-sm-action" onclick="openRenameChapterModal(<?php echo json_encode($chapterTitle, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)">
+                                    <button type="button" class="btn-sm-action" onclick="openRenameChapterModal(<?php echo htmlspecialchars(json_encode($chapterTitle, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG), ENT_QUOTES, 'UTF-8'); ?>)">
                                         ✏️ አርም
                                     </button>
-                                    <button type="button" class="btn-sm-action" style="color:var(--error-red);" onclick="deleteChapter(this, <?php echo json_encode($chapterTitle, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG); ?>)">
+                                    <button type="button" class="btn-sm-action" style="color:var(--error-red);" onclick="deleteChapter(this, <?php echo htmlspecialchars(json_encode($chapterTitle, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG), ENT_QUOTES, 'UTF-8'); ?>)">
                                         🗑️ ሰርዝ
                                     </button>
                                 </div>
@@ -1299,7 +1299,7 @@ function getSubjectIcon($name) {
 <style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
 <script>
 function twoTapConfirm(form){
-    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; var sb=form.querySelector('button[type="submit"],input[type="submit"]'); if(sb){ setTimeout(function(){ sb.disabled=true; },0); } return true; }
     form.dataset.armed='1';
     var btn=form.querySelector('button[type="submit"],input[type="submit"]');
     if(btn){

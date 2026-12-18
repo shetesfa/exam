@@ -77,13 +77,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['run_backup'])) {
         $tmpPath = $path . '.tmp';
         $GLOBALS['__backup_fh'] = fopen($tmpPath, 'w');
         if ($GLOBALS['__backup_fh']) {
-            $sql = runBackup($conn, DB_NAME);
-            fwrite($GLOBALS['__backup_fh'], $sql);
-            fclose($GLOBALS['__backup_fh']);
-            // Only a complete dump becomes a listed backup
-            rename($tmpPath, $path);
-            auditLog($conn, 'database_backup_created', null, null, $filename);
-            $message = "Backup በትክክል ተወስዷል: $filename — እባክዎ አሁን ወርደው ያስቀምጡት (በሰርቨሩ ላይ ብቻ አይቆይም)!";
+            try {
+                $sql = runBackup($conn, DB_NAME);
+                fwrite($GLOBALS['__backup_fh'], $sql);
+                fclose($GLOBALS['__backup_fh']);
+                // Only a complete dump becomes a listed backup
+                if (!rename($tmpPath, $path)) {
+                    throw new RuntimeException('rename failed');
+                }
+                auditLog($conn, 'database_backup_created', null, null, $filename);
+                $message = "Backup በትክክል ተወስዷል: $filename — እባክዎ አሁን ወርደው ያስቀምጡት (በሰርቨሩ ላይ ብቻ አይቆይም)!";
+            } catch (Throwable $e) {
+                if (is_resource($GLOBALS['__backup_fh'])) fclose($GLOBALS['__backup_fh']);
+                @unlink($tmpPath);
+                error_log('Backup failed: ' . $e->getMessage());
+                $error = "Backup መውሰድ አልተቻለም! ስህተት: " . $e->getMessage();
+            }
         } else {
             $error = "Backup ፋይል ማስቀመጥ አልተቻለም! የ backups/ ማህደር ፍቃድ ያረጋግጡ።";
         }
@@ -661,6 +670,7 @@ body { background: var(--bg-cream); color: var(--text-main); min-height: 100vh; 
         </div>
         <form method="POST" onsubmit="handleBackupSubmit(this)">
             <?php echo csrfField(); ?>
+            <input type="hidden" name="run_backup" value="1">
             <button type="submit" name="run_backup" id="btnBackup" class="btn-create-backup">
                 💾 Backup ውሰድ
             </button>
@@ -728,7 +738,7 @@ function handleBackupSubmit(form) {
 // (within 5 seconds) executes, then it auto-disarms. Replaces native
 // confirm() dialogs, which automated browsers auto-cancel.
 function twoTapConfirm(form){
-    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; var sb=form.querySelector('button[type="submit"],input[type="submit"]'); if(sb){ setTimeout(function(){ sb.disabled=true; },0); } return true; }
     form.dataset.armed='1';
     var btn=form.querySelector('button[type="submit"],input[type="submit"]');
     if(btn){

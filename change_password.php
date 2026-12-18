@@ -41,12 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $hashed_password = hashPassword($new_password);
             
-            $updated = dbExecute(
-                $conn,
-                "UPDATE users SET password = ?, first_login = 0 WHERE id = ?",
-                "si",
-                [$hashed_password, $user_id]
-            );
+            $updated = storeUserPassword($conn, $user_id, $new_password, 0);
             
             if ($updated) {
                 $_SESSION['first_login'] = 0;

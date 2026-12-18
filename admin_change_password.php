@@ -23,9 +23,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($new !== $confirm) {
             $error = "ያስገቧቸው የይለፍ ቃሎች አይመሳሰሉም!";
         } else {
-            $hashed = hashPassword($new);
-            dbExecute($conn, "UPDATE users SET password = ?, first_login = 0 WHERE id = ?", "si", [$hashed, $user_id]);
-            $message = "የይለፍ ቃል በትክክል ተቀይሯል!";
+            if (storeUserPassword($conn, $user_id, $new, 0)) {
+                $message = "የይለፍ ቃል በትክክል ተቀይሯል!";
+            } else {
+                $error = "የይለፍ ቃሉን ማስቀመጥ አልተቻለም! እባክዎ እንደገና ይሞክሩ።";
+            }
         }
     }
 }

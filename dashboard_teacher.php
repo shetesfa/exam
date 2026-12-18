@@ -47,9 +47,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['change_password'])) {
         } elseif ($new_pass !== $confirm_pass) {
             $password_error = "ያስገቧቸው የይለፍ ቃሎች አይመሳሰሉም!";
         } else {
-            $hashed = password_hash($new_pass, PASSWORD_DEFAULT);
-            dbExecute($conn, "UPDATE users SET password = ?, first_login = 0 WHERE id = ?", "si", [$hashed, $teacher_id]);
-            $password_message = "የይለፍ ቃሉ በትክክል ተቀይሯል!";
+            if (storeUserPassword($conn, $teacher_id, $new_pass, 0)) {
+                $password_message = "የይለፍ ቃሉ በትክክል ተቀይሯል!";
+            } else {
+                $password_error = "የይለፍ ቃሉን ማስቀመጥ አልተቻለም! እባክዎ እንደገና ይሞክሩ።";
+            }
         }
     }
 }
@@ -1038,7 +1040,7 @@ $nav_active = 'dashboard_teacher';
 <style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
 <script>
 function twoTapConfirm(form){
-    if(form.dataset.armed==='1'){ form.dataset.armed='0'; return true; }
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; var sb=form.querySelector('button[type="submit"],input[type="submit"]'); if(sb){ setTimeout(function(){ sb.disabled=true; },0); } return true; }
     form.dataset.armed='1';
     var btn=form.querySelector('button[type="submit"],input[type="submit"]');
     if(btn){
