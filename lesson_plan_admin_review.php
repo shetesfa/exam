@@ -1119,6 +1119,21 @@ $nav_active = 'lesson_plan_admin_review';
                         </tbody>
                     </table>
                 
+
+</body>
+                </html>
+            `;
+
+            const blob = new Blob([excelContent], { type: 'application/vnd.ms-excel' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `lesson_plans_review_${Date.now()}.xls`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(link.href);
+        }
+    </script>
 <style>.two-tap-armed{background:#DC2626!important;color:#fff!important;border-color:#DC2626!important;}</style>
 <script>
 // Two-tap confirm: first tap arms the button with the question, second tap
@@ -1149,20 +1164,6 @@ function armThen(btn, armText){
 }
 function twoTapButton(btn, armText, action){ if(armThen(btn, armText)) action(btn); return false; }
 </script>
-</body>
-                </html>
-            `;
-
-            const blob = new Blob([excelContent], { type: 'application/vnd.ms-excel' });
-            const link = document.createElement('a');
-            link.href = URL.createObjectURL(blob);
-            link.download = `lesson_plans_review_${Date.now()}.xls`;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            URL.revokeObjectURL(link.href);
-        }
-    </script>
 </body>
 </html>
 <?php mysqli_close($conn); ?>
