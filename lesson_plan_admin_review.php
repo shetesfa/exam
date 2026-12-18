@@ -26,6 +26,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && verifyCsrfToken($_POST['csr
 
             $message = "አስተያየትዎ ለመምህሩ በትክክል ተልኳል!";
         }
+    } elseif (isset($_POST['delete_plan'])) {
+        $plan_id = intval($_POST['plan_id'] ?? 0);
+        if ($plan_id > 0) {
+            dbExecute($conn, "UPDATE lesson_plans SET is_deleted = 1 WHERE id = ?", "i", [$plan_id]);
+            auditLog($conn, 'lesson_plan_deleted', 'lesson_plans', $plan_id, 'admin');
+            $message = "ዕቅዱ ተሰርዟል!";
+        }
     } elseif (isset($_POST['send_broadcast_comment'])) {
         $broadcast_msg = trim($_POST['broadcast_message'] ?? '');
         $target_audience = trim($_POST['target_audience'] ?? 'all');
@@ -959,7 +966,7 @@ $nav_active = 'lesson_plan_admin_review';
                     <div style="display:flex; gap:8px; flex-wrap:wrap;">
                         <button type="submit" name="review_action" value="feedback" class="btn" style="background:#8B4513; color:white; padding:10px 22px;">
                             💬 አስተያየቱን ለመምህሩ ላክ
-                        </button>
+                        </button> <button type="submit" name="delete_plan" class="btn" style="background:#B91C1C; color:white; padding:10px 22px;" onclick="return twoTapConfirm(this.closest('form'), event);" data-arm-text="ዕቅዱ ይሰረዝ? እንደገና ይጫኑ">🗑️ ዕቅድ ሰርዝ</button>
                     </div>
                     <button type="button" class="btn btn-reset" onclick="closePlanReviewModal()">✕ ዝጋ</button>
                 </div>

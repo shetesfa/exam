@@ -17,6 +17,7 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === 'search') {
     
     $search = isset($_GET['q']) ? trim($_GET['q']) : '';
     
+    header('Cache-Control: no-store, no-cache, must-revalidate');
     if (mb_strlen($search) >= 3) {
         $searchTerm = '%' . $search . '%';
         $rows = dbFetchAll(

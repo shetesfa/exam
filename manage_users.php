@@ -100,20 +100,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif ($user_id > 0) {
                 // Check for active teacher class assignments
                 $active_assignments = dbFetchOne($conn, "SELECT COUNT(*) as cnt FROM teacher_class WHERE teacher_id = ?", "i", [$user_id]);
-                $active_marks = dbFetchOne($conn, "SELECT COUNT(*) as cnt FROM marks WHERE teacher_id = ? AND is_deleted = 0", "i", [$user_id]);
+                $active_marks = dbFetchOne($conn, "SELECT COUNT(*) as cnt FROM marks WHERE teacher_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)", "i", [$user_id]);
                 
                 if ($active_assignments && $active_assignments['cnt'] > 0) {
                     $error = "ይህ ተጠቃሚ ለክፍሎች ተምድቧል! መጀመሪያ ምደባዎቹን ያስወግዱ። (User has active class assignments!)";
                 } elseif ($active_marks && $active_marks['cnt'] > 0) {
                     $error = "ይህ ተጠቃሚ ምልክቶች አስገብቷል! ሊሰረዝ አይችልም። (User has entered marks data!)";
                 } else {
-                    $att_cnt = dbFetchOne($conn, "SELECT COUNT(*) as cnt FROM attendance_records WHERE teacher_id = ? OR marked_by = ?", "ii", [$user_id, $user_id]);
+                    $att_cnt = dbFetchOne($conn, "SELECT COUNT(*) as cnt FROM attendance_records WHERE (teacher_id = ? OR marked_by = ?) AND (is_deleted = 0 OR is_deleted IS NULL)", "ii", [$user_id, $user_id]);
                     if (intval($att_cnt['cnt'] ?? 0) > 0) {
                         $error = "ይህ ተጠቃሚ የመገኘት መዝገቦች አሉት! ሊሰረዝ አይችልም።";
                         $deleted = false;
                     } else {
                         mysqli_begin_transaction($conn);
-                        $ok = dbExecute($conn, "DELETE FROM notification_targets WHERE user_id = ?", "i", [$user_id]) !== false
+                        $ok = dbExecute($conn, "DELETE FROM marks WHERE teacher_id = ? AND is_deleted = 1", "i", [$user_id]) !== false
+                            && dbExecute($conn, "DELETE FROM attendance_records WHERE (teacher_id = ? OR marked_by = ?) AND is_deleted = 1", "ii", [$user_id, $user_id]) !== false
+                            && dbExecute($conn, "DELETE FROM exam_questions WHERE exam_id IN (SELECT id FROM exams WHERE teacher_id = ?)", "i", [$user_id]) !== false
+                            && dbExecute($conn, "DELETE FROM exams WHERE teacher_id = ?", "i", [$user_id]) !== false
+                            && dbExecute($conn, "DELETE FROM lesson_plan_versions WHERE lesson_plan_id IN (SELECT id FROM lesson_plans WHERE teacher_id = ?) OR changed_by = ?", "ii", [$user_id, $user_id]) !== false
+                            && dbExecute($conn, "DELETE FROM lesson_plans WHERE teacher_id = ?", "i", [$user_id]) !== false
+                            && dbExecute($conn, "DELETE FROM attendance_assignments WHERE submitter_id = ?", "i", [$user_id]) !== false
+                            && dbExecute($conn, "DELETE FROM calendar_event_targets WHERE teacher_id = ?", "i", [$user_id]) !== false
+                            && dbExecute($conn, "DELETE FROM marking_schemes WHERE teacher_id = ?", "i", [$user_id]) !== false
+                            && dbExecute($conn, "DELETE FROM push_subscriptions WHERE user_id = ?", "i", [$user_id]) !== false
+                            && dbExecute($conn, "DELETE FROM teacher_documents WHERE teacher_id = ?", "i", [$user_id]) !== false
+                            && dbExecute($conn, "DELETE FROM profile_change_requests WHERE teacher_id = ?", "i", [$user_id]) !== false
+                            && dbExecute($conn, "DELETE FROM notification_targets WHERE user_id = ?", "i", [$user_id]) !== false
                             && dbExecute($conn, "DELETE FROM auth_tokens WHERE user_id = ?", "i", [$user_id]) !== false
                             && dbExecute($conn, "UPDATE attendance_days SET created_by = ? WHERE created_by = ?", "ii", [intval($_SESSION['user_id']), $user_id]) !== false
                             && dbExecute($conn, "UPDATE calendar_events SET created_by = ? WHERE created_by = ?", "ii", [intval($_SESSION['user_id']), $user_id]) !== false;

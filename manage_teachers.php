@@ -160,8 +160,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // Real student history protects a teacher from deletion.
                 // Everything else (own exams, lesson plans, assignments,
                 // tokens) is removed together with the account.
-                $marks_block = dbFetchOne($conn, "SELECT COUNT(*) as cnt FROM marks WHERE teacher_id = ?", "i", [$teacher_id]);
-                $att_block = dbFetchOne($conn, "SELECT COUNT(*) as cnt FROM attendance_records WHERE teacher_id = ? OR marked_by = ?", "ii", [$teacher_id, $teacher_id]);
+                $marks_block = dbFetchOne($conn, "SELECT COUNT(*) as cnt FROM marks WHERE teacher_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)", "i", [$teacher_id]);
+                $att_block = dbFetchOne($conn, "SELECT COUNT(*) as cnt FROM attendance_records WHERE (teacher_id = ? OR marked_by = ?) AND (is_deleted = 0 OR is_deleted IS NULL)", "ii", [$teacher_id, $teacher_id]);
                 $blockers = [];
                 if (intval($marks_block['cnt'] ?? 0) > 0) $blockers[] = intval($marks_block['cnt']) . " የውጤት መዝገብ";
                 if (intval($att_block['cnt'] ?? 0) > 0) $blockers[] = intval($att_block['cnt']) . " የመገኘት መዝገብ";
@@ -173,9 +173,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $ok = true;
                     $admin_id = intval($_SESSION['user_id'] ?? 0);
                     $steps = [
+                        ["DELETE FROM marks WHERE teacher_id = ? AND is_deleted = 1", "i", [$teacher_id]],
+                        ["DELETE FROM attendance_records WHERE (teacher_id = ? OR marked_by = ?) AND is_deleted = 1", "ii", [$teacher_id, $teacher_id]],
                         ["DELETE FROM exam_questions WHERE exam_id IN (SELECT id FROM exams WHERE teacher_id = ?)", "i", [$teacher_id]],
                         ["DELETE FROM exams WHERE teacher_id = ?", "i", [$teacher_id]],
+                        ["DELETE FROM lesson_plan_versions WHERE lesson_plan_id IN (SELECT id FROM lesson_plans WHERE teacher_id = ?) OR changed_by = ?", "ii", [$teacher_id, $teacher_id]],
                         ["DELETE FROM lesson_plans WHERE teacher_id = ?", "i", [$teacher_id]],
+                        ["DELETE FROM attendance_assignments WHERE submitter_id = ?", "i", [$teacher_id]],
+                        ["DELETE FROM calendar_event_targets WHERE teacher_id = ?", "i", [$teacher_id]],
+                        ["DELETE FROM marking_schemes WHERE teacher_id = ?", "i", [$teacher_id]],
+                        ["DELETE FROM push_subscriptions WHERE user_id = ?", "i", [$teacher_id]],
+                        ["DELETE FROM teacher_documents WHERE teacher_id = ?", "i", [$teacher_id]],
                         ["DELETE FROM teacher_class WHERE teacher_id = ?", "i", [$teacher_id]],
                         ["DELETE FROM profile_change_requests WHERE teacher_id = ?", "i", [$teacher_id]],
                         ["DELETE FROM notification_targets WHERE user_id = ?", "i", [$teacher_id]],
@@ -336,8 +344,8 @@ while($assignment = mysqli_fetch_assoc($all_assignments)) {
 // Per-teacher deletion blockers (real student history only)
 $teacher_blockers = [];
 $blocker_rows = dbFetchAll($conn, "SELECT u.id,
-    (SELECT COUNT(*) FROM marks m WHERE m.teacher_id = u.id) as marks_cnt,
-    (SELECT COUNT(*) FROM attendance_records ar WHERE ar.teacher_id = u.id OR ar.marked_by = u.id) as att_cnt
+    (SELECT COUNT(*) FROM marks m WHERE m.teacher_id = u.id AND (m.is_deleted = 0 OR m.is_deleted IS NULL)) as marks_cnt,
+    (SELECT COUNT(*) FROM attendance_records ar WHERE (ar.teacher_id = u.id OR ar.marked_by = u.id) AND (ar.is_deleted = 0 OR ar.is_deleted IS NULL)) as att_cnt
     FROM users u WHERE u.role = 'teacher'");
 foreach ($blocker_rows as $br) {
     $parts = [];

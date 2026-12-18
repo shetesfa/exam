@@ -56,6 +56,7 @@ $can_create_plan = function_exists('teacherCanCreatePlan') ? teacherCanCreatePla
 if (isAdmin()) $can_create_plan = true;
 
 $message = '';
+if (!empty($_SESSION['flash_message'])) { $message = $_SESSION['flash_message']; unset($_SESSION['flash_message']); }
 $error = '';
 $editing_plan = null;
 
@@ -183,6 +184,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 }
+}
+
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['delete_plan']) && verifyCsrfToken($_POST['csrf_token'] ?? '')) {
+    $del_id = intval($_POST['plan_id'] ?? 0);
+    if ($del_id > 0) {
+        $own = dbFetchOne($conn, "SELECT id FROM lesson_plans WHERE id = ? AND teacher_id = ? AND is_deleted = 0", "ii", [$del_id, $teacher_id]);
+        if ($own) {
+            dbExecute($conn, "UPDATE lesson_plans SET is_deleted = 1 WHERE id = ?", "i", [$del_id]);
+            auditLog($conn, 'lesson_plan_deleted', 'lesson_plans', $del_id, null);
+            $_SESSION['flash_message'] = "ዕቅዱ ተሰርዟል!";
+        }
+    }
+    header("Location: lesson_plan_editor.php");
+    exit();
 }
 
 if (isset($_GET['edit'])) {
@@ -1342,7 +1357,7 @@ body.dark-mode .warning-card,
                                     <span class="status-badge"><?php echo $status_labels[$p['status']] ?? $p['status']; ?></span>
                                 </td>
                                 <td style="text-align:center;">
-                                    <a href="?edit=<?php echo $p['id']; ?>" class="btn-action-edit">✏️ አርትዕ</a>
+                                    <a href="?edit=<?php echo $p['id']; ?>" class="btn-action-edit">✏️ አርትዕ</a> <form method="POST" style="display:inline;" onsubmit="return twoTapConfirm(this, event);" data-arm-text="ዕቅዱ ይሰረዝ? እንደገና ይጫኑ"><?php echo csrfField(); ?><input type="hidden" name="plan_id" value="<?php echo $p['id']; ?>"><button type="submit" name="delete_plan" class="btn-action-edit" style="background:#FEE2E2;color:#991B1B;border-color:#FECACA;" data-arm-text="ዕቅዱ ይሰረዝ? እንደገና ይጫኑ">🗑️ ሰርዝ</button></form>
                                 </td>
                             </tr>
                             <?php endforeach; ?>
@@ -1388,7 +1403,7 @@ body.dark-mode .warning-card,
                             <?php endif; ?>
                         </div>
                         <div class="plan-card-actions">
-                            <a href="?edit=<?php echo $p['id']; ?>" class="btn-action-edit">✏️ አርትዕ</a>
+                            <a href="?edit=<?php echo $p['id']; ?>" class="btn-action-edit">✏️ አርትዕ</a> <form method="POST" style="display:inline;" onsubmit="return twoTapConfirm(this, event);" data-arm-text="ዕቅዱ ይሰረዝ? እንደገና ይጫኑ"><?php echo csrfField(); ?><input type="hidden" name="plan_id" value="<?php echo $p['id']; ?>"><button type="submit" name="delete_plan" class="btn-action-edit" style="background:#FEE2E2;color:#991B1B;border-color:#FECACA;" data-arm-text="ዕቅዱ ይሰረዝ? እንደገና ይጫኑ">🗑️ ሰርዝ</button></form>
                             <?php if (!empty($p['paper_photo_path']) && file_exists($p['paper_photo_path'])): ?>
                                 <a href="<?php echo htmlspecialchars($p['paper_photo_path']); ?>" target="_blank" class="btn-action-edit btn-photo-view">📷 ፎቶ እይ</a>
                             <?php endif; ?>
@@ -2130,6 +2145,23 @@ document.addEventListener('DOMContentLoaded', function() {
         applyPlanFilters();
     }
 });
+</script>
+<script>
+function twoTapConfirm(form){
+    if(form.dataset.armed==='1'){ form.dataset.armed='0'; var sb=form.querySelector('button[type="submit"],input[type="submit"]'); if(sb){ setTimeout(function(){ sb.disabled=true; },0); } return true; }
+    form.dataset.armed='1';
+    var btn=form.querySelector('button[type="submit"],input[type="submit"]');
+    if(btn){
+        if(!btn.dataset.origHtml) btn.dataset.origHtml=btn.innerHTML;
+        btn.innerHTML=form.dataset.armText||'እርግጠኛ ነዎት? እንደገና ይጫኑ';
+        btn.classList.add('two-tap-armed');
+    }
+    setTimeout(function(){
+        form.dataset.armed='0';
+        if(btn){ btn.innerHTML=btn.dataset.origHtml; btn.classList.remove('two-tap-armed'); }
+    },5000);
+    return false;
+}
 </script>
 </body>
 </html>
