@@ -8,6 +8,15 @@ $error = '';
 // (duplicate students/teachers). The result message travels in the session.
 if (!empty($_SESSION['flash_message'])) { $message = $_SESSION['flash_message']; unset($_SESSION['flash_message']); }
 if (!empty($_SESSION['flash_error'])) { $error = $_SESSION['flash_error']; unset($_SESSION['flash_error']); }
+// One-time credential banner: stays visible until the admin dismisses it,
+// so navigating away after create/reset cannot lose the only copy.
+$otp_banner_active = false;
+if (!empty($_SESSION['otp_banner'])) { $message = $_SESSION['otp_banner']; $otp_banner_active = true; }
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['dismiss_otp']) && verifyCsrfToken($_POST['csrf_token'] ?? '')) {
+    unset($_SESSION['otp_banner']);
+    header("Location: " . basename((string)($_SERVER['PHP_SELF'] ?? '')));
+    exit();
+}
 
 
 // Handle Add/Edit/Delete/Reset PIN
@@ -127,6 +136,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // PRG redirect after POST (see flash read above)
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($message !== '' || $error !== '')) {
     if ($message !== '') $_SESSION['flash_message'] = $message;
+    if ($message !== '' && mb_strpos($message, 'የአንድ ጊዜ') !== false) $_SESSION['otp_banner'] = $message;
     if ($error !== '') $_SESSION['flash_error'] = $error;
     $qs = !empty($_GET) ? ('?' . http_build_query($_GET)) : '';
     header("Location: " . basename((string)($_SERVER['PHP_SELF'] ?? '')) . $qs);
@@ -1110,7 +1120,7 @@ $nav_active = 'manage_students';
         </div>
 
         <?php if($message): ?>
-        <div class="message success">✅ <?php echo htmlspecialchars($message, ENT_QUOTES, 'UTF-8'); ?></div>
+        <div class="message success">✅ <?php echo htmlspecialchars($message, ENT_QUOTES, 'UTF-8'); ?><?php if (!empty($otp_banner_active)): ?> <form method="POST" style="display:inline;margin-left:10px;"><?php echo csrfField(); ?><button type="submit" name="dismiss_otp" style="background:#065F46;color:#fff;border:none;border-radius:8px;padding:4px 12px;cursor:pointer;font-weight:600;">✔ አስቀምጫለሁ፣ ዝጋ</button></form><?php endif; ?></div>
         <?php endif; ?>
 
         <?php if($error): ?>
